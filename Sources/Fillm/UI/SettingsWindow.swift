@@ -1,11 +1,14 @@
 import AppKit
+import AVFoundation
 import Carbon
+import Observation
 import ServiceManagement
+import Speech
 import SwiftUI
 
 /// What the settings window shows. Every change is saved at once.
-@MainActor
-final class SettingsModel: ObservableObject {
+@MainActor @Observable
+final class SettingsModel {
     struct Values: Equatable {
         var autoPaste = Settings.shared.autoPaste
         var pasteStyle = Settings.shared.pasteStyle
@@ -22,12 +25,12 @@ final class SettingsModel: ObservableObject {
         var login = SMAppService.mainApp.status == .enabled
     }
 
-    @Published var values = Values() { didSet { save(oldValue, values) } }
-    @Published var loginError: String?
+    var values = Values() { didSet { save(oldValue, values) } }
+    var loginError: String?
     /// Opens the setup window.
-    var onSetup: () -> Void = {}
+    @ObservationIgnored var onSetup: () -> Void = {}
     /// Deletes old recordings, after they may be kept for shorter.
-    var onKeepDays: () -> Void = {}
+    @ObservationIgnored var onKeepDays: () -> Void = {}
 
     private func save(_ old: Values, _ new: Values) {
         let s = Settings.shared
@@ -113,10 +116,10 @@ final class SettingsTabs: NSTabViewController {
 }
 
 struct SettingsPaneView: View {
-    @ObservedObject private var speech = SpeechModel.shared
-    @ObservedObject private var cohere = CohereModel.shared
-    @ObservedObject var model: SettingsModel
-    @ObservedObject private var shortcuts = Shortcuts.shared
+    private var speech: SpeechModel { .shared }
+    private var cohere: CohereModel { .shared }
+    @Bindable var model: SettingsModel
+    private var shortcuts: Shortcuts { .shared }
     let pane: SettingsPane
     @State var permissions = Permissions.now
     /// False for pictures, which show made-up states.
@@ -134,11 +137,14 @@ struct SettingsPaneView: View {
             }
         }
         .formStyle(.grouped).scrollDisabled(true).frame(width: 500).fixedSize()
-        .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { _ in
+        .task {
+            // They're turned on and off in System Settings, which doesn't tell.
             guard live else { return }
-            let now = Permissions.now
-            if now != permissions { permissions = now }
-            shortcuts.refresh()
+            while (try? await Task.sleep(for: .seconds(1))) != nil {
+                let now = Permissions.now
+                if now != permissions { permissions = now }
+                shortcuts.refresh()
+            }
         }
     }
 

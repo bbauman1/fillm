@@ -2,6 +2,7 @@ import AppKit
 import AVFoundation
 import Carbon
 import ScreenCaptureKit
+import Speech
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
@@ -15,7 +16,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private(set) var setup: SetupWindow?
     private var settingsWindow: NSWindow?
     /// Why the recording stopped by itself.
-    private var stopError: Error?
+    private var stopError: (any Error)?
     /// Set until the recording runs, which takes long if macOS is asking something.
     private var startingSince: Date?
     /// It ended before it had really started.
@@ -36,7 +37,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         cleanUp()
         // The app can stay open for weeks.
-        Timer.scheduledTimer(withTimeInterval: 6 * 3600, repeats: true) { _ in self.cleanUp() }
+        Timer.onMain(every: 6 * 3600) { [weak self] in self?.cleanUp() }
         AudioSilencer.shared.recover()
         // From the very first time on, so that it's there when setup is done.
         CohereModel.shared.load()
@@ -75,8 +76,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    private nonisolated func cleanUp() {
-        DispatchQueue.global(qos: .utility).async { Output.cleanupOld() }
+    private func cleanUp() {
+        Task.detached(priority: .utility) { Output.cleanupOld() }
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -308,8 +309,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             updateIcon()
             busy = false
             if v.isCanceled { return v.bar.close() }
-            adopt(v.bar)
-            v.bar.onProblem = { [weak self] in self?.explain($0, voiceNote: true) }
+            adopt(v.bar, voiceNote: true)
             v.bar.show(note, file: v.file, outcome: outcome, problem: problem)
         }
     }
@@ -347,13 +347,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func showResult(_ recording: Recording, _ outcome: AutoPaste.Outcome, asText: Bool, problem: String? = nil, in bar: FloatingBar) {
         adopt(bar)
-        bar.onProblem = { [weak self] in self?.explain($0) }
         bar.show(recording, outcome: outcome, asText: asText, problem: problem)
     }
 
-    private func adopt(_ bar: FloatingBar) {
+    private func adopt(_ bar: FloatingBar, voiceNote: Bool = false) {
         resultBar?.close()
         resultBar = bar
+        bar.onProblem = { [weak self] in self?.explain($0, voiceNote: voiceNote) }
         bar.onClose = { [weak self, weak bar] in if self?.resultBar === bar { self?.resultBar = nil } }
     }
 
@@ -399,7 +399,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return true
     }
 
-    private func showError(_ title: String, _ error: Error, needsScreen: Bool = true) {
+    private func showError(_ title: String, _ error: any Error, needsScreen: Bool = true) {
         let allowed = Permissions.now.screen || !needsScreen, declined = (error as? SCStreamError)?.code == .userDeclined
         let alert = NSAlert()
         alert.messageText = title
@@ -530,7 +530,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             note.copy()
             guard session == nil, voiceNote == nil else { return }
             let bar = FloatingBar(screen: NSScreen.main ?? NSScreen.screens[0], voiceNote: true, onStop: {})
-            adopt(bar)
+            adopt(bar, voiceNote: true)
             bar.show(note, file: item.file, outcome: .copiedOnly)
             return bar.show()
         }
@@ -565,5 +565,4 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         Settings.shared.autoPaste.toggle()
         if Settings.shared.autoPaste, !Permissions.canPaste { Permissions.turnOn(.accessibility) }
     }
-
 }

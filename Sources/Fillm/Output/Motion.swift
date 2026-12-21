@@ -84,10 +84,10 @@ enum MotionDetector {
     }
 
     /// `inkFade` is how long ink stays before it fades, or 0 if it stays until cleared.
+    @concurrent
     static func find(in video: URL, duration: TimeInterval, screen: CGSize, events: [TimelineEvent],
                      cursorSamples: [(TimeInterval, CGPoint)], inkFade: TimeInterval) async -> [Motion] {
-        let asset = AVURLAsset(url: video)
-        guard duration > 0, let track = try? await asset.loadTracks(withMediaType: .video).first else { return [] }
+        guard duration > 0 else { return [] }
         let mask = Mask(screen: screen, events: events, cursorSamples: cursorSamples, inkFade: inkFade)
         // The hardware decoder keeps up with several readers at once.
         let workers = duration < 8 ? 1 : 8
@@ -98,6 +98,9 @@ enum MotionDetector {
                     let range = CMTimeRange(start: CMTime(seconds: Double(w) * step, preferredTimescale: 600),
                                             duration: CMTime(seconds: w == workers - 1 ? step + 1 : step, preferredTimescale: 600))
                     var changes: [Change] = [], first: Picture?, last: Picture?
+                    // Each reader has its own, as a track can't go from one task to another.
+                    let asset = AVURLAsset(url: video)
+                    guard let track = try? await asset.loadTracks(withMediaType: .video).first else { return (w, [], nil, nil) }
                     read(asset, track, range, screen) { picture in
                         if let last, let c = compare(last, picture, mask) { changes.append(c) }
                         if first == nil { first = picture }

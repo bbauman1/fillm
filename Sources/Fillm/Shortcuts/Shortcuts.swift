@@ -1,8 +1,9 @@
 import AppKit
 import Carbon
+import Observation
 
 /// A key with modifiers, or one modifier key by itself.
-struct Shortcut: Codable, Equatable {
+struct Shortcut: Codable, Equatable, Sendable {
     var keyCode: Int
     /// Carbon's. Nothing for a modifier by itself.
     var modifiers: UInt32 = 0
@@ -67,12 +68,12 @@ struct Shortcut: Codable, Equatable {
 }
 
 /// What each shortcut is set to. Changes work at once.
-@MainActor
-final class Shortcuts: ObservableObject {
+@MainActor @Observable
+final class Shortcuts {
     /// Checks use their own.
     static var shared = Shortcuts()
 
-    enum Action: String, CaseIterable {
+    enum Action: String, CaseIterable, Sendable {
         case record, voiceNote, draw, clear
 
         var title: String {
@@ -99,16 +100,16 @@ final class Shortcuts: ObservableObject {
     }
 
     /// One that's missing was cleared.
-    @Published private(set) var set: [Action: Shortcut]
+    private(set) var set: [Action: Shortcut]
     /// Something else has these.
-    @Published private(set) var taken: Set<Action> = []
+    private(set) var taken: Set<Action> = []
     /// Set to a modifier by itself, which macOS doesn't allow without Accessibility.
-    @Published private(set) var blocked: Set<Action> = []
+    private(set) var blocked: Set<Action> = []
 
-    private var handlers: [Action: (LoneKey.Action) -> Void] = [:]
-    private var hotKeys: [Action: UInt32] = [:]
+    @ObservationIgnored private var handlers: [Action: (LoneKey.Action) -> Void] = [:]
+    @ObservationIgnored private var hotKeys: [Action: UInt32] = [:]
     /// Off while a new one is being typed.
-    private var paused = false
+    @ObservationIgnored private var paused = false
     private let defaults: UserDefaults
     private static let key = "shortcuts"
 
@@ -120,8 +121,11 @@ final class Shortcuts: ObservableObject {
             if let changed = saved[action.rawValue] { all[action] = changed } else { all[action] = action.initial }
         }
         DistributedNotificationCenter.default().addObserver(forName: .init("com.apple.accessibility.api"), object: nil, queue: .main) { [weak self] _ in
-            // macOS says so a moment before it's true.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { MainActor.assumeIsolated { self?.refresh() } }
+            Task { @MainActor in
+                // macOS says so a moment before it's true.
+                try? await Task.sleep(for: .milliseconds(500))
+                self?.refresh()
+            }
         }
     }
 
@@ -260,7 +264,7 @@ extension String {
 }
 
 /// The modifier that draws while recording.
-enum DrawModifier: String, CaseIterable {
+enum DrawModifier: String, CaseIterable, Sendable {
     case control, option, function
 
     var title: String { self == .function ? "fn" : rawValue.capitalized }

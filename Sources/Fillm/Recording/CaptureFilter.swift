@@ -7,8 +7,7 @@ import ScreenCaptureKit
 enum CaptureFilter {
     /// What can be captured. A window that was only just shown may not be listed yet, so
     /// this looks again for up to a second.
-    static func content(waitingFor window: NSWindow) async throws -> SCShareableContent {
-        let id = await CGWindowID(window.windowNumber)
+    static func content(waitingFor id: CGWindowID) async throws -> SCShareableContent {
         var content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
         for _ in 0..<20 where !content.windows.contains(where: { $0.windowID == id }) {
             try await Task.sleep(for: .milliseconds(50))
@@ -17,9 +16,8 @@ enum CaptureFilter {
         return content
     }
 
-    @MainActor
-    static func make(display: SCDisplay, content: SCShareableContent, overlay: NSWindow) -> SCContentFilter {
-        let pid = ProcessInfo.processInfo.processIdentifier, id = CGWindowID(overlay.windowNumber)
+    static func make(display: SCDisplay, content: SCShareableContent, overlay id: CGWindowID) -> SCContentFilter {
+        let pid = ProcessInfo.processInfo.processIdentifier
         let own = content.applications.filter { $0.processID == pid }
         guard !own.isEmpty, let window = content.windows.first(where: { $0.windowID == id }) else {
             // Better to have our controls in the video than no cursor and ink.
@@ -43,14 +41,18 @@ enum CaptureFilter {
         let setup = SetupWindow(model: SetupModel(step: .welcome, live: false)) {}
         setup.window.orderFrontRegardless()
         defer { overlay.close(); controls.close(); setup.window.close() }
-        let content = try await content(waitingFor: overlay.panel)
-        guard let id = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID,
-              let display = content.displays.first(where: { $0.displayID == id }) else { return }
+        let window = CGWindowID(overlay.panel.windowNumber)
+        let content = try await content(waitingFor: window)
+        guard let id = screen.displayID, let display = content.displays.first(where: { $0.displayID == id }) else { return }
         try await Task.sleep(for: .milliseconds(400))
         let config = SCStreamConfiguration()
         config.width = display.width
         config.height = display.height
-        let image = try await SCScreenshotManager.captureImage(contentFilter: make(display: display, content: content, overlay: overlay.panel), configuration: config)
+        let image = try await SCScreenshotManager.captureImage(contentFilter: make(display: display, content: content, overlay: window), configuration: config)
         try NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?.write(to: url)
     }
+}
+
+extension NSScreen {
+    var displayID: CGDirectDisplayID? { deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID }
 }

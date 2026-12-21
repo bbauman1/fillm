@@ -2,10 +2,11 @@ import AppKit
 import ApplicationServices
 import AVFoundation
 import Speech
+import Synchronization
 
 /// The permissions the app has right now.
-struct Permissions: Equatable {
-    enum Kind: String { case microphone, screen, accessibility, speech }
+struct Permissions: Equatable, Sendable {
+    enum Kind: String, Sendable { case microphone, screen, accessibility, speech }
 
     var microphone: AVAuthorizationStatus
     var hasMicrophone: Bool
@@ -22,10 +23,14 @@ struct Permissions: Equatable {
 
     static var canPaste: Bool { pretended?.accessibility ?? AXIsProcessTrusted() }
 
+    private static let pretending = Mutex<Permissions?>(nil)
     /// For checks, which then never ask macOS for anything.
-    static var pretended: Permissions?
+    static var pretended: Permissions? {
+        get { pretending.withLock { $0 } }
+        set { pretending.withLock { $0 = newValue } }
+    }
     /// What a check would have opened.
-    static var pretendedToOpen: [Kind] = []
+    @MainActor static var pretendedToOpen: [Kind] = []
 
     /// Turned off, by the user or by whoever manages this Mac. macOS doesn't ask again.
     var microphoneIsOff: Bool { microphone == .denied || microphone == .restricted }
@@ -122,6 +127,7 @@ struct Permissions: Equatable {
         app.activate(from: .current)
     }
 
+    @MainActor
     static func openSettings(_ kind: Kind) {
         if pretended != nil { return pretendedToOpen.append(kind) }
         let pane = switch kind {
@@ -136,46 +142,5 @@ struct Permissions: Equatable {
     private static var speechStatus: SFSpeechRecognizerAuthorizationStatus {
         if #available(macOS 26, *) { return .authorized }
         return SFSpeechRecognizer.authorizationStatus()
-    }
-}
-
-/// macOS tells an app only once, when it starts, whether Screen Recording is on. A new process
-/// of the same app gets the current answer, and this never asks the user for anything.
-enum ScreenAccess {
-    static let flag = "--has-screen-access"
-
-    static func newProcessHasIt() async -> Bool {
-        if Permissions.pretended != nil { return false }
-        return await within(3) {
-            let p = Process()
-            p.executableURL = Bundle.main.executableURL
-            p.arguments = [flag]
-            guard (try? p.run()) != nil else { return false }
-            p.waitUntilExit()
-            return p.terminationReason == .exit && p.terminationStatus == 42
-        } ?? false
-    }
-
-    static func answer() -> Never { exit(CGPreflightScreenCaptureAccess() ? 42 : 0) }
-
-    /// What this process and a new one say.
-    static func check(writingTo url: URL) async throws {
-        let new = await newProcessHasIt()
-        try "this one: \(CGPreflightScreenCaptureAccess()), a new one: \(new)\n".write(to: url, atomically: true, encoding: .utf8)
-    }
-}
-
-/// Waits for `work`, but not longer than this. Returns nil if it took too long.
-func within<T>(_ seconds: TimeInterval, _ work: @escaping () async -> T) async -> T? {
-    let lock = NSLock()
-    var waiting: CheckedContinuation<T?, Never>?
-    func finish(_ value: T?) {
-        let c = lock.withLock { () -> CheckedContinuation<T?, Never>? in defer { waiting = nil }; return waiting }
-        c?.resume(returning: value)
-    }
-    return await withCheckedContinuation { c in
-        lock.withLock { waiting = c }
-        Task.detached { finish(await work()) }
-        DispatchQueue.global().asyncAfter(deadline: .now() + seconds) { finish(nil) }
     }
 }

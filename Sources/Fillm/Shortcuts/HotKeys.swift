@@ -2,6 +2,7 @@ import Carbon
 import Foundation
 
 /// Global hotkeys through Carbon. These work without Accessibility permission.
+@MainActor
 final class HotKeyCenter {
     static let shared = HotKeyCenter()
 
@@ -14,6 +15,7 @@ final class HotKeyCenter {
     func isRegistered(_ id: UInt32) -> Bool { refs[id] != nil }
 
     /// Shortcuts that only work for a while.
+    @MainActor
     final class Group {
         private var ids: [UInt32] = []
         func register(keyCode: Int, modifiers: UInt32, handler: @escaping () -> Void) {
@@ -64,7 +66,8 @@ final class HotKeyCenter {
                               nil,
                               &hotKeyID)
             let id = hotKeyID.id
-            DispatchQueue.main.async { HotKeyCenter.shared.fire(id) }
+            // Afterwards, as a handler may change the shortcuts.
+            Task { @MainActor in HotKeyCenter.shared.fire(id) }
             return noErr
         }, 1, &spec, nil, nil)
     }

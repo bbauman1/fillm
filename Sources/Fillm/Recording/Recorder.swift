@@ -1,6 +1,7 @@
 import AVFoundation
 import CoreMedia
 import ScreenCaptureKit
+import Synchronization
 
 enum RecorderError: LocalizedError {
     case writer(String)
@@ -14,53 +15,93 @@ enum RecorderError: LocalizedError {
 /// Captures one display plus the microphone with ScreenCaptureKit and encodes a
 /// small H.264/AAC .mp4. ScreenCaptureKit scales frames on the GPU, so the cost
 /// of recording at a low resolution is close to nothing.
-final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
-    struct Output {
+///
+/// It's an actor that runs on the queue ScreenCaptureKit hands the frames to, so the
+/// encoder is only ever touched from there.
+actor Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
+    struct Output: Sendable {
         let url: URL
         let duration: TimeInterval
         let size: CGSize
         let fps: Int
     }
 
-    /// Called on a background queue with each microphone buffer and its time in the video.
-    var onMicBuffer: ((AVAudioPCMBuffer, TimeInterval) -> Void)?
-    /// Called on a background queue with the microphone's peak level (0...1).
-    var onMicLevel: ((Float) -> Void)?
-    var onError: ((Error) -> Void)?
+    typealias OnMicBuffer = @Sendable (AVAudioPCMBuffer, TimeInterval) -> Void
 
+    private struct Listeners {
+        var micBuffer: OnMicBuffer?
+        var micLevel: (@Sendable (Float) -> Void)?
+        var error: (@Sendable (any Error) -> Void)?
+    }
+
+    /// What anyone may ask at any time, without waiting for the queue.
+    private struct Progress {
+        var start: CMTime?
+        var heard = false
+    }
+
+    private nonisolated let queue = DispatchSerialQueue(label: "fillm.samples", qos: .userInteractive)
+    nonisolated var unownedExecutor: UnownedSerialExecutor { queue.asUnownedSerialExecutor() }
+
+    private nonisolated let listeners = Mutex(Listeners())
+    private nonisolated let progress = Mutex(Progress())
+
+    private var source: (filter: SCContentFilter, width: Double, height: Double)?
     private var stream: SCStream?
     private var writer: AVAssetWriter?
     private var videoInput: AVAssetWriterInput?
     private var audioInput: AVAssetWriterInput?
-    private let queue = DispatchQueue(label: "fillm.samples", qos: .userInteractive)
-    private let lock = NSLock()
     private var startTime: CMTime?
     private var lastVideoBuffer: CMSampleBuffer?
     private var url: URL?
     private var size: CGSize = .zero
     private var fps = 10
-    private var finished = false // queue
-    private var heard = false    // lock
+    private var finished = false
+    private var pretending: (any DispatchSourceTimer)?
+
+    /// Called on the recorder's queue with each microphone buffer and its time in the video.
+    nonisolated var onMicBuffer: OnMicBuffer? {
+        get { listeners.withLock { $0.micBuffer } }
+        set { listeners.withLock { $0.micBuffer = newValue } }
+    }
+    /// Called on the recorder's queue with the microphone's peak level (0...1).
+    nonisolated var onMicLevel: (@Sendable (Float) -> Void)? {
+        get { listeners.withLock { $0.micLevel } }
+        set { listeners.withLock { $0.micLevel = newValue } }
+    }
+    /// The capture stopped by itself. Called on some other thread.
+    nonisolated var onError: (@Sendable (any Error) -> Void)? {
+        get { listeners.withLock { $0.error } }
+        set { listeners.withLock { $0.error = newValue } }
+    }
 
     /// Whether the microphone sent anything at all.
-    var gotSound: Bool { lock.withLock { heard } }
+    nonisolated var gotSound: Bool { progress.withLock { $0.heard } }
 
     /// Seconds since the first video frame, on the same clock as the video.
-    var elapsed: TimeInterval {
-        lock.lock(); defer { lock.unlock() }
-        guard let s = startTime else { return 0 }
-        return max(0, CMClockGetTime(CMClockGetHostTimeClock()).seconds - s.seconds)
+    nonisolated var elapsed: TimeInterval {
+        guard let start = progress.withLock({ $0.start }) else { return 0 }
+        return max(0, CMClockGetTime(CMClockGetHostTimeClock()).seconds - start.seconds)
     }
 
-    private func setStart(_ t: CMTime) {
-        lock.lock(); startTime = t; lock.unlock()
-    }
-
-    func start(display: SCDisplay, filter: SCContentFilter, to url: URL, preset: QualityPreset, microphone: Bool) async throws {
+    /// Finds the display with this ID to record, or else the first one. `overlay` is the window with
+    /// the cursor ring and the ink, the only floating one of ours that's in the video.
+    /// This is where macOS asks for Screen Recording, so it can take as long as the answer does.
+    func find(display id: CGDirectDisplayID?, overlay: CGWindowID) async throws {
+        let content = try await CaptureFilter.content(waitingFor: overlay)
+        guard let display = content.displays.first(where: { $0.displayID == id }) ?? content.displays.first else {
+            throw RecorderError.writer("No display found to record.")
+        }
         // SCDisplay width/height are in points, which is "1x". Retina pixels are
         // wasted on an agent, so we never go above 1x and cap the long edge.
-        let config = try makeWriter(w: Double(display.width), h: Double(display.height), to: url, preset: preset, microphone: microphone)
-        let stream = SCStream(filter: filter, configuration: config, delegate: self)
+        source = (CaptureFilter.make(display: display, content: content, overlay: overlay), Double(display.width), Double(display.height))
+    }
+
+    /// Records what `find` found.
+    func start(to url: URL, preset: QualityPreset, microphone: Bool) async throws {
+        guard let source else { throw RecorderError.writer("No display found to record.") }
+        let config = try makeWriter(w: source.width, h: source.height, to: url, preset: preset, microphone: microphone)
+        let stream = SCStream(filter: source.filter, configuration: config, delegate: self)
         try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue)
         if microphone { try stream.addStreamOutput(self, type: .microphone, sampleHandlerQueue: queue) }
         self.stream = stream
@@ -140,16 +181,15 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
         let timer = DispatchSource.makeTimerSource(queue: queue)
         timer.schedule(deadline: .now(), repeating: 0.1)
         timer.setEventHandler { [weak self] in
-            guard let self else { return }
-            let now = CMClockGetTime(CMClockGetHostTimeClock())
-            if let frame = Self.pretendFrame(Int(size.width), Int(size.height), now) { handle(frame, .screen) }
-            if sound, let silence = Self.pretendSilence(now) { handle(silence, .microphone) }
+            self?.assumeIsolated { recorder in
+                let now = CMClockGetTime(CMClockGetHostTimeClock())
+                if let frame = Self.pretendFrame(Int(recorder.size.width), Int(recorder.size.height), now) { recorder.handle(frame, .screen) }
+                if sound, let silence = Self.pretendSilence(now) { recorder.handle(silence, .microphone) }
+            }
         }
         timer.resume()
         pretending = timer
     }
-
-    private var pretending: DispatchSourceTimer?
 
     private static func pretendFrame(_ w: Int, _ h: Int, _ time: CMTime) -> CMSampleBuffer? {
         var pixels: CVPixelBuffer?
@@ -177,52 +217,48 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
     func stop() async -> Output? {
         if let stream {
             // It may be gone already, and must never hold up the result.
+            // A stream may be stopped from any thread, though it isn't marked that way.
+            nonisolated(unsafe) let stream = stream
             _ = await within(3) { try? await stream.stopCapture() }
         }
         stream = nil
-        return await withCheckedContinuation { (cont: CheckedContinuation<Output?, Never>) in
-            queue.async { [self] in
-                finished = true // appending after this would crash
-                // It has failed if the disk is full.
-                guard let writer, writer.status == .writing, let videoInput, let audioInput, let start = startTime, let url else {
-                    writer?.cancelWriting()
-                    cont.resume(returning: nil)
-                    return
-                }
-                let end = CMClockGetTime(CMClockGetHostTimeClock())
-                // ScreenCaptureKit only sends frames when the screen changes. Repeat the
-                // last frame at the end so the video runs as long as the narration.
-                if let last = lastVideoBuffer, (end - last.presentationTimeStamp).seconds > 0.05,
-                   videoInput.isReadyForMoreMediaData {
-                    var timing = CMSampleTimingInfo(duration: .invalid, presentationTimeStamp: end, decodeTimeStamp: .invalid)
-                    var copy: CMSampleBuffer?
-                    if CMSampleBufferCreateCopyWithNewTiming(allocator: nil, sampleBuffer: last, sampleTimingEntryCount: 1,
-                                                             sampleTimingArray: &timing, sampleBufferOut: &copy) == noErr,
-                       let copy {
-                        videoInput.append(copy)
-                    }
-                }
-                videoInput.markAsFinished()
-                audioInput.markAsFinished()
-                writer.endSession(atSourceTime: end)
-                let duration = (end - start).seconds
-                let output = Output(url: url, duration: duration, size: size, fps: fps)
-                writer.finishWriting {
-                    if writer.status == .completed {
-                        cont.resume(returning: output)
-                    } else {
-                        NSLog("Fillm: writer failed: \(String(describing: writer.error))")
-                        cont.resume(returning: nil)
-                    }
-                }
+        pretending?.cancel()
+        pretending = nil
+        finished = true // appending after this would crash
+        // It has failed if the disk is full.
+        guard let writer, writer.status == .writing, let videoInput, let audioInput, let start = startTime, let url else {
+            writer?.cancelWriting()
+            return nil
+        }
+        let end = CMClockGetTime(CMClockGetHostTimeClock())
+        // ScreenCaptureKit only sends frames when the screen changes. Repeat the
+        // last frame at the end so the video runs as long as the narration.
+        if let last = lastVideoBuffer, (end - last.presentationTimeStamp).seconds > 0.05, videoInput.isReadyForMoreMediaData {
+            var timing = CMSampleTimingInfo(duration: .invalid, presentationTimeStamp: end, decodeTimeStamp: .invalid)
+            var copy: CMSampleBuffer?
+            if CMSampleBufferCreateCopyWithNewTiming(allocator: nil, sampleBuffer: last, sampleTimingEntryCount: 1,
+                                                     sampleTimingArray: &timing, sampleBufferOut: &copy) == noErr, let copy {
+                videoInput.append(copy)
             }
         }
+        videoInput.markAsFinished()
+        audioInput.markAsFinished()
+        writer.endSession(atSourceTime: end)
+        await withCheckedContinuation { done in writer.finishWriting { done.resume() } }
+        guard writer.status == .completed else {
+            NSLog("Fillm: writer failed: \(String(describing: writer.error))")
+            return nil
+        }
+        return Output(url: url, duration: (end - start).seconds, size: size, fps: fps)
     }
 
     // MARK: SCStreamOutput
 
-    func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
-        handle(sampleBuffer, type)
+    nonisolated func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
+        // ScreenCaptureKit calls this on `queue`, which is where this actor runs.
+        // The buffer is ours from here on.
+        nonisolated(unsafe) let buffer = sampleBuffer
+        assumeIsolated { $0.handle(buffer, type) }
     }
 
     private func handle(_ sampleBuffer: CMSampleBuffer, _ type: SCStreamOutputType) {
@@ -240,7 +276,8 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
             let pts = sampleBuffer.presentationTimeStamp
             if startTime == nil {
                 writer.startSession(atSourceTime: pts)
-                setStart(pts)
+                startTime = pts
+                progress.withLock { $0.start = pts }
             }
             if videoInput.isReadyForMoreMediaData {
                 videoInput.append(sampleBuffer)
@@ -254,10 +291,11 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
             if audioInput.isReadyForMoreMediaData {
                 audioInput.append(sampleBuffer)
             }
-            lock.withLock { heard = true }
+            progress.withLock { $0.heard = true }
             if let pcm = Self.pcmBuffer(from: sampleBuffer) {
-                onMicLevel?(Self.peak(pcm))
-                onMicBuffer?(pcm, (pts - start).seconds)
+                let (onLevel, onBuffer) = listeners.withLock { ($0.micLevel, $0.micBuffer) }
+                onLevel?(Self.peak(pcm))
+                onBuffer?(pcm, (pts - start).seconds)
             }
 
         default:
@@ -265,7 +303,7 @@ final class Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
         }
     }
 
-    func stream(_ stream: SCStream, didStopWithError error: Error) {
+    nonisolated func stream(_ stream: SCStream, didStopWithError error: any Error) {
         NSLog("Fillm: stream stopped: \(error)")
         onError?(error)
     }

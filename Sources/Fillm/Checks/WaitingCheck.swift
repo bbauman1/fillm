@@ -18,7 +18,7 @@ enum WaitingCheck {
         Settings.shared.autoPaste = false
         Permissions.pretended = Permissions(microphone: .authorized, hasMicrophone: true, screen: true, accessibility: false)
         delegate.ask = { _ in .alertFirstButtonReturn }
-        RecordingSession.pretend = { try $0.pretend(to: $1, preset: .balanced, sound: $2) }
+        RecordingSession.pretend = { try await $0.pretend(to: $1, preset: .balanced, sound: $2) }
         RecordingSession.voice = file
         VoiceNoteSession.voice = file
         let yours = NSPasteboard.general.changeCount
@@ -45,7 +45,7 @@ enum WaitingCheck {
             pb.clearContents()
             try? fm.removeItem(at: Output.cacheRoot)
             AppleModelMissing.pretended = appleMissing
-            cohere.state = state
+            cohere.pretend(state)
             file.framePosition = 0
             if voiceNote { delegate.toggleVoiceNote() } else { delegate.toggleRecording() }
             await pause(length + 0.7)
@@ -57,14 +57,14 @@ enum WaitingCheck {
             for missing in [true, false] {
                 await take(half, appleMissing: missing, voiceNote: isNote)
                 let began = await until(10, isWaiting)
-                cohere.state = .downloading(0.7, left: 10)
+                cohere.pretend(.downloading(0.7, left: 10))
                 await pause(6)
                 note("\(name), Apple's model \(missing ? "missing" : "there"): waits for the download", began && isWaiting() && pb.pasteboardItems?.isEmpty != false)
                 if isNote { delegate.toggleVoiceNote() } else { delegate.toggleRecording() }
-                cohere.state = .preparing
+                cohere.pretend(.preparing)
                 await pause(0.5)
                 note("  pressing the shortcut again changes nothing, nor does preparing", isWaiting())
-                cohere.state = .ready
+                cohere.pretend(.ready)
                 let start = Date(), done = await until(60, idle)
                 note(String(format: "  then it's transcribed and copied, %.1f s after it was ready", Date().timeIntervalSince(start)), done && hasWords() && !copied().contains("Apple"))
             }
@@ -83,7 +83,7 @@ enum WaitingCheck {
 
         await take(half)
         _ = await until(10, isWaiting)
-        cohere.state = .failed("")
+        cohere.pretend(.failed(""))
         done = await until(10, idle)
         note("the download fails, no Apple model: copied with a note", done && copied().contains("the speech model isn't ready"))
         await take(.failed(""), appleMissing: false)
@@ -107,7 +107,7 @@ enum WaitingCheck {
         for (name, state, ending) in [("ready", CohereModel.State.ready, ""), ("downloading", half, "ready"), ("downloading, Done at once", half, "done"), ("downloading, Cancel", half, "cancel"), ("no model", .failed(""), "")] {
             delegate.closeEverything()
             pb.clearContents()
-            cohere.state = state
+            cohere.pretend(state)
             file.framePosition = 0
             delegate.showSetup(.record)
             let starts = guide() == .start && delegate.setup?.window.isVisible == true
@@ -130,7 +130,7 @@ enum WaitingCheck {
                 let waits = await until(15, isWaiting)
                 note("  it ends while the bar waits, with setup back", waits && guide() == .done && delegate.setup?.model.isCopied == false && delegate.setup?.window.isVisible == true && delegate.setup?.corner == nil)
                 if ending == "done" { delegate.setup?.model.next() }
-                if ending == "cancel" { delegate.session?.bar.model.onCancel() } else { cohere.state = .ready }
+                if ending == "cancel" { delegate.session?.bar.model.onCancel() } else { cohere.pretend(.ready) }
             }
             done = await until(40, idle)
             switch ending {
@@ -145,7 +145,7 @@ enum WaitingCheck {
 
         // The pictures
         for (name, state) in [("waiting", CohereModel.State.downloading(0.7, left: 40)), ("preparing", .preparing)] {
-            cohere.state = state
+            cohere.pretend(state)
             for isNote in [false, true] {
                 let model = BarModel(showsClear: false, voiceNote: isNote)
                 model.phase = .finishing
@@ -170,7 +170,7 @@ enum WaitingCheck {
             CohereFiles.folder = part
             UserDefaults.standard.removeObject(forKey: "speechPreparedFor")
             let had = CohereFiles.have
-            cohere.state = .off
+            cohere.pretend(.off)
             cohere.load()
             let starts = cohere.state
             await take(cohere.state)
