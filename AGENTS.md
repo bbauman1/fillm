@@ -23,14 +23,15 @@ Run the ones that touch what you changed. Some briefly show the recording bar on
 
 ## Layout
 
-- `Sources/Fillm/`: the app. Entry points are `main.swift` and `AppDelegate.swift`.
-  - Recording: `Recorder.swift`, `RecordingSession.swift`, `Overlay.swift` (ink and cursor ring), `EventLog.swift`
-  - Output: `Output.swift`, `Keyframes.swift`, `Compact.swift`, `Motion.swift`, `MotionStrip.swift`, `Storyboard.swift`, `PasteStyle.swift`, `AutoPaste.swift`
-  - Speech: `Transcriber.swift`, `CohereBackend.swift`, `CohereModel.swift` (pinned model download with checksums), `SpeechModel.swift`, `SpeechLanguage.swift`
-  - UI: `HUD.swift` (recording bar and result pill), `Onboarding.swift`, `SettingsWindow.swift`, `MenuBarIcon.swift`, `Look.swift`
-  - Shortcuts: `HotKeys.swift`, `Shortcuts.swift`, `LoneKey.swift` (modifier keys by themselves), `DrawKey.swift`
-  - `*Check.swift`: the code behind the check scripts
-  - `OldName.swift`: moves settings and recordings over from when the app was called Agent Recorder. Keep it.
+- `Sources/Fillm/`: the app, in one folder for each part.
+  - `App/`: the entry points `main.swift` and `AppDelegate.swift`, `Settings.swift`, `Permissions.swift`, `ScreenAccess.swift`, and `Timing.swift` (timers and waits on the main actor)
+  - `Recording/`: `Recorder.swift` (an actor on the queue that ScreenCaptureKit delivers to), `RecordingSession.swift`, `Microphone.swift` and `VoiceNote.swift` (voice notes), `Overlay.swift` (ink and cursor ring), `CaptureFilter.swift`, `AudioSilencer.swift`, `EventLog.swift`, `RecordingLibrary.swift`
+  - `Output/`: `Output.swift`, `Transcript.swift`, `Keyframes.swift`, `Compact.swift`, `Motion.swift`, `MotionStrip.swift`, `Storyboard.swift`, `PasteStyle.swift`, `AutoPaste.swift`
+  - `Speech/`: `LiveTranscriber.swift`, `CohereBackend.swift`, `AppleBackends.swift`, `CohereModel.swift` and `CohereFiles.swift` (pinned model download with checksums), `SpeechCutter.swift`, `SpeechSound.swift`, `SpeechModel.swift`, `SpeechLanguage.swift`, `SpeechStatus.swift`
+  - `UI/`: `RecordingBar.swift` (recording bar and result pill), `SetupModel.swift`, `SetupWindow.swift`, `SetupView.swift`, `SettingsWindow.swift`, `ShortcutField.swift`, `MenuBarIcon.swift`, `Look.swift`
+  - `Shortcuts/`: `HotKeys.swift`, `Shortcuts.swift`, `LoneKey.swift` (modifier keys by themselves), `DrawKey.swift`
+  - `Checks/`: the code behind the check scripts
+  - `App/OldName.swift`: moves settings and recordings over from when the app was called Agent Recorder. Keep it.
 - `Resources/`: Info.plist, entitlements, icons, and `Acknowledgements.txt` (update it when adding a dependency)
 - `scripts/`: build, release, publish, checks, and `art/` (draws the app icon and DMG background)
 - `evals/`: measures how well agents understand each output format; see `evals/README.md`. Changes to the output should be checked here.
@@ -38,7 +39,9 @@ Run the ones that touch what you changed. Some briefly show the recording bar on
 ## Conventions
 
 - Everything stays on the Mac. No network calls except the speech model download, and no analytics, accounts or update checks. Don't add any without the maintainer agreeing.
-- Swift 5 language mode, AppKit with SwiftUI for windows. Liquid Glass on macOS 26+, with a frosted fallback on macOS 15.
+- Swift 6 language mode with strict concurrency, AppKit with SwiftUI for windows. Liquid Glass on macOS 26+, with a frosted fallback on macOS 15.
+- The build has no warnings. Keep it that way.
+- Concurrency: UI types are `@MainActor`, and models that views read are `@Observable`. State shared between threads sits in a `Mutex`. Work that must stay off the main thread is `@concurrent`, as a plain `async` function runs on its caller's actor here. Don't reach for `@unchecked Sendable` or `nonisolated(unsafe)` without a comment that says why it's safe.
 - Keep dependencies few and pinned to exact versions.
 - Commit messages are one plain sentence about what changes for the user, like "Double-tap right ⌘ for a voice note, and tap it once to stop". No prefixes like `feat:`.
 - User-facing text is short, plain and friendly.

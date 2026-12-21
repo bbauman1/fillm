@@ -8,10 +8,10 @@ mkdir -p $package
 rm -rf $package/Sources
 mkdir -p $package/Sources/Fillm
 cp Package.swift Package.resolved $package
+# Everything but the app itself, and the checks that drive it.
 for f in Sources/Fillm/**/*.swift; do
-  case ${f:t} in main.swift|AppDelegate.swift|WindowCheck.swift|PermissionCheck.swift) ;; *) cp $f $package/Sources/Fillm ;; esac
+  if [[ ${f:t} != main.swift ]] && ! grep -q AppDelegate $f; then cp $f $package/Sources/Fillm; fi
 done
 cp evals/generator/*.swift $package/Sources/Fillm
-sed -i '' 's/\.swiftLanguageMode(\.v5)/.swiftLanguageMode(.v5), .enableUpcomingFeature("BareSlashRegexLiterals")/' $package/Package.swift
 swift build -c release --package-path $package
 cp "$(swift build -c release --package-path $package --show-bin-path)/Fillm" build/generate

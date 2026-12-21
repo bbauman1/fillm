@@ -1,9 +1,10 @@
 import AppKit
 import CoreAudio
+import Synchronization
 
 /// Pauses Spotify and Music and mutes the speakers while recording, then puts
 /// everything back. Muting covers what can't be paused, such as a browser tab.
-final class AudioSilencer {
+final class AudioSilencer: Sendable {
     static let shared = AudioSilencer()
 
     /// What an output device looked like before we silenced it.
@@ -19,8 +20,8 @@ final class AudioSilencer {
     // that must never delay muting or unmuting.
     private let audioQueue = DispatchQueue(label: "fillm.audio", qos: .userInitiated)
     private let playerQueue = DispatchQueue(label: "fillm.players", qos: .userInitiated)
-    private var active = false                // audioQueue
-    private var pausedPlayers: [String] = []  // playerQueue
+    private let active = Mutex(false)
+    private let pausedPlayers = Mutex<[String]>([])
     private static let key = "silencedOutputs"
     private static let deniedKey = "cantPausePlayers"
 
@@ -30,8 +31,8 @@ final class AudioSilencer {
     /// Returns immediately; the work happens in the background.
     func begin() {
         audioQueue.async { [self] in
-            guard !active else { return }
-            active = true
+            guard !active.withLock({ $0 }) else { return }
+            active.withLock { $0 = true }
             muteDefaultOutput()
             playerQueue.async { self.pausePlayers() }
         }
@@ -52,12 +53,12 @@ final class AudioSilencer {
 
     /// Undoes a mute left behind by a crash.
     func recover() {
-        audioQueue.async { [self] in if !active { restoreOutputs() } }
+        audioQueue.async { [self] in if !active.withLock({ $0 }) { restoreOutputs() } }
     }
 
     private func finish() {
-        guard active else { return }
-        active = false
+        guard active.withLock({ $0 }) else { return }
+        active.withLock { $0 = false }
         restoreOutputs()
         playerQueue.async { self.resumePlayers() }
     }
@@ -65,11 +66,11 @@ final class AudioSilencer {
     // MARK: Players
 
     private func pausePlayers() {
-        pausedPlayers = []
+        var paused: [String] = []
         for id in ["com.spotify.client", "com.apple.Music"] {
             // Scripting an app that isn't running would launch it.
             guard !NSRunningApplication.runningApplications(withBundleIdentifier: id).isEmpty else { continue }
-            let paused = run("""
+            let didPause = run("""
                 tell application id "\(id)"
                     if player state is playing then
                         pause
@@ -78,15 +79,19 @@ final class AudioSilencer {
                 end tell
                 return false
                 """)
-            if paused { pausedPlayers.append(id) }
+            if didPause { paused.append(id) }
         }
+        pausedPlayers.withLock { [paused] in $0 = paused }
     }
 
     private func resumePlayers() {
-        for id in pausedPlayers where !NSRunningApplication.runningApplications(withBundleIdentifier: id).isEmpty {
+        let paused = pausedPlayers.withLock { players in
+            defer { players = [] }
+            return players
+        }
+        for id in paused where !NSRunningApplication.runningApplications(withBundleIdentifier: id).isEmpty {
             _ = run("tell application id \"\(id)\" to play\nreturn true")
         }
-        pausedPlayers = []
     }
 
     private func run(_ source: String) -> Bool {
@@ -141,6 +146,7 @@ final class AudioSilencer {
         pending = left
     }
 
+    /// Only used on `audioQueue`.
     private var pending: [Saved] {
         get {
             guard let data = UserDefaults.standard.data(forKey: Self.key) else { return [] }

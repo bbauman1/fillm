@@ -1,7 +1,8 @@
 import AppKit
-import Foundation
+import Synchronization
 
-struct Recording {
+/// The files of one recording, ready to share.
+struct Recording: Sendable {
     let folder: URL
     let videoURL: URL
     let transcriptURL: URL
@@ -11,10 +12,10 @@ struct Recording {
     let pdfURL: URL?
     let duration: TimeInterval
     /// Builds the transcript. Pass the video's file name if the video goes along with it.
-    let makeTranscript: (_ videoName: String?, _ pictures: Pictures) -> String
+    let makeTranscript: @Sendable (_ videoName: String?, _ pictures: Pictures) -> String
 
     /// How the agent gets the pictures.
-    enum Pictures {
+    enum Pictures: Sendable {
         case attached, pdf
         /// Not attached. The agent opens them from the recording's folder.
         case inFolder
@@ -38,10 +39,14 @@ struct Recording {
 }
 
 enum Output {
-    /// Recordings live here and are deleted after some days. See `Settings.keepDays`.
-    static var cacheRoot = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("Fillm", isDirectory: true)
+    private static let root = Mutex(FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("Fillm", isDirectory: true))
+    /// Recordings live here and are deleted after some days. See `Settings.keepDays`. Checks use their own.
+    static var cacheRoot: URL {
+        get { root.withLock { $0 } }
+        set { root.withLock { $0 = newValue } }
+    }
     /// Where recordings are copied to. Checks use their own.
-    static var pasteboard = NSPasteboard.general
+    @MainActor static var pasteboard = NSPasteboard.general
 
     static func newRecordingFolder(_ kind: String = "feedback") throws -> (folder: URL, stem: String) {
         let f = DateFormatter()
@@ -66,6 +71,7 @@ enum Output {
     /// Copies either all the files or, if one is missing, the text with paths. Never leaves
     /// the clipboard empty or with only some of the files. Not for Universal Clipboard, which
     /// would offer it to your other devices.
+    @MainActor
     static func copyToClipboard(_ recording: Recording, asText: Bool, limit: Int = PasteStyle.fewestFiles, to pb: NSPasteboard = pasteboard) {
         if !asText {
             let urls = recording.filesToShare(limit: limit)
@@ -81,6 +87,7 @@ enum Output {
     }
 
     /// Makes the files to share in the style that's set.
+    @concurrent
     static func make(_ transcript: Transcript, motions: [Motion], video: URL, folder: URL, stem: String) async -> Recording {
         Settings.shared.fullSizePictures
             ? await package(transcript, motions: motions, video: video, folder: folder, stem: stem)
@@ -119,6 +126,7 @@ enum Output {
     }
 
     /// Turns a finished recording into the files to share: the transcript plus small pictures of what matters.
+    @concurrent
     static func compact(_ transcript: Transcript, motions: [Motion], video: URL, folder: URL, stem: String,
                         options: Compact.Options = Compact.Options()) async -> Recording {
         var transcript = transcript
@@ -142,6 +150,7 @@ enum Output {
 
     /// Like `compact`, but with every picture showing the whole screen at full size, and
     /// one PDF if there are many.
+    @concurrent
     static func package(_ transcript: Transcript, motions: [Motion], video: URL, folder: URL, stem: String,
                         maxSeparateImages: Int = Keyframes.maxSeparateImages) async -> Recording {
         var transcript = transcript
@@ -189,137 +198,5 @@ enum Output {
             (place == .inFolder ? "The files named below are in \(folder.path). Open them before you act.\n\n" : "")
                 + transcript.text(videoName: videoName, refs: refs, style: style)
         }
-    }
-}
-
-/// Everything the agent-readable transcript is made from.
-struct Transcript {
-    enum FrameStyle {
-        case images
-        /// Frames are pages of the named PDF.
-        case storyboard(String)
-        /// This text is itself inside the PDF.
-        case pages
-    }
-
-    let duration: TimeInterval
-    let size: CGSize
-    let fps: Int
-    let recordedAt: Date
-    let speech: [SpeechSegment]
-    var events: [TimelineEvent]
-    var motions: [Motion] = []
-    let cursorSamples: [(TimeInterval, CGPoint)]
-    let transcriptionNote: String?
-    /// What's unusual about the words, such as another language.
-    var speechNote: String?
-    var framesLimited = false
-
-    private func stamp(_ t: TimeInterval) -> String { Output.stamp(t) }
-    private func pct(_ p: CGPoint) -> String { Output.pct(p) }
-    private func region(_ p: CGPoint) -> String { Output.region(p) }
-
-    /// The timeline in order. `refs` says where to find the frame for a line.
-    func lines(refs: [LineID: String]) -> [(time: TimeInterval, text: String)] {
-        var lines: [(TimeInterval, Int, String)] = [] // time, order, text
-
-        let marks = events.compactMap { e -> (number: Int, start: TimeInterval, end: TimeInterval)? in
-            guard case let .mark(number, _, end) = e.kind else { return nil }
-            return (number, e.time, end)
-        }
-
-        func frame(_ id: LineID) -> String { refs[id].map { " → \($0)" } ?? "" }
-
-        for (i, s) in speech.enumerated() {
-            var line = "[\(stamp(s.start))] SAY: \(s.text)"
-            if let c = Output.cursor(at: s.start, in: cursorSamples) {
-                line += "  (cursor: \(pct(c)), \(region(c)))"
-            }
-            let drawn = marks.filter { s.start >= $0.start - 0.3 && s.start <= $0.end }.map { "MARK \($0.number)" }
-            if !drawn.isEmpty { line += " (while drawing \(drawn.joined(separator: ", ")))" }
-            line += frame(.say(i))
-            lines.append((s.start, 1, line))
-        }
-        for (i, e) in events.enumerated() {
-            switch e.kind {
-            case let .mark(number, b, end):
-                let center = CGPoint(x: b.midX, y: b.midY)
-                let spanX = "\(Int((b.minX * 100).rounded()))-\(Int((b.maxX * 100).rounded()))%"
-                let spanY = "\(Int((b.minY * 100).rounded()))-\(Int((b.maxY * 100).rounded()))%"
-                lines.append((e.time, 0, "[\(stamp(e.time))] MARK \(number) (drawn \(stamp(e.time))–\(stamp(end))): around \(region(center)), center \(pct(center)), spanning x \(spanX), y \(spanY)\(frame(.mark(number)))"))
-            case let .click(p, count):
-                lines.append((e.time, 0, "[\(stamp(e.time))] CLICK\(count > 1 ? " ×\(count)" : "") at \(pct(p)), \(region(p))\(frame(.click(i)))"))
-            case .clearInk:
-                lines.append((e.time, 0, "[\(stamp(e.time))] INK CLEARED"))
-            }
-        }
-        for (i, m) in motions.enumerated() {
-            let x = "\(Int((m.bounds.minX * 100).rounded()))-\(Int((m.bounds.maxX * 100).rounded()))%"
-            let y = "\(Int((m.bounds.minY * 100).rounded()))-\(Int((m.bounds.maxY * 100).rounded()))%"
-            let length = String(format: "%.1fs", m.end - m.before)
-            lines.append((m.start, 1, "[\(stamp(m.start))] MOTION (\(length)\(m.click == nil ? "" : ", after click")): region x \(x), y \(y) changed\(frame(.motion(i)))"))
-        }
-        if refs[.end] != nil { lines.append((duration, 2, "[\(stamp(duration))] END\(frame(.end))")) }
-        lines.sort { $0.0 == $1.0 ? $0.1 < $1.1 : $0.0 < $1.0 }
-        return lines.map { ($0.0, $0.2) }
-    }
-
-    func text(videoName: String?, refs: [LineID: String], style: FrameStyle) -> String {
-        let lines = lines(refs: refs)
-
-        let f = DateFormatter()
-        f.dateStyle = .medium
-        f.timeStyle = .short
-
-        let info = "\(Int(size.width))x\(Int(size.height)), \(fps) fps, \(stamp(duration)) long"
-        let source = videoName.map { "Video: \($0) (\(info))" } ?? "Recording: \(info)"
-        var limitNote = ""
-        if framesLimited {
-            limitNote = "- Frames were limited to \(Keyframes.maxFrames); "
-                + (videoName == nil ? "turn on Include Video for the full recording." : "see the video for the full recording.")
-                + " Lines marked (nearest) point to the closest earlier frame instead of their own.\n"
-        }
-        let what = "stills from the recording, one per mark, click, motion and start of a spoken line (moments share one when they are close together or show the same screen), plus the final screen (END) if nothing else shows it."
-        let motionNote = motions.isEmpty ? ""
-            : "- MOTION lines are moments when part of the screen moved or changed: animations, layout shifts, page changes, scrolling. Their picture is a strip of the changed region, cropped, with each tile's time above it: just before, during (if it took more than one frame) and after. Compare the tiles to see what moved. If the same motion happens again, the line points to the first strip.\n"
-        var frameNote = "", below = ""
-        if !refs.isEmpty {
-            switch style {
-            case .images:
-                frameNote = "- Frames are \(what) Each is named in its line and labeled with that timestamp in a dark band above the screen. Look at them in order alongside the timeline.\n"
-                below = " (below the label band in frames)"
-            case .storyboard(let name):
-                frameNote = "- Frames are pages of \(name): \(what) Each line names its page, and each page is headed with that timestamp and repeats the lines that go with it. Look at them in order alongside the timeline.\n"
-            case .pages:
-                frameNote = "- The pages after this timeline each show one frame: \(what) Each line below names its page, and each page is headed with that timestamp and followed by the lines that go with it.\n"
-            }
-        }
-
-        var out = """
-        # Screen recording: design feedback
-
-        \(source), recorded \(f.string(from: recordedAt)).
-
-        How to read this recording:
-        - SAY lines are my spoken narration, transcribed with timestamps that match the recording. You don't need to transcribe the audio yourself.
-        - The yellow ring is my mouse cursor. A red pulse is a click. When I say "this" or "here", I mean what the cursor is on at that moment; each SAY line notes where the cursor was.
-        - Red ink strokes are annotations I drew to point things out. Each one has a numbered badge that matches a MARK line below.
-        \(motionNote)\(frameNote)\(limitNote)- Positions are percentages of the screen, measured from its top-left corner\(below).
-
-        ## Timeline
-
-        """
-        if lines.isEmpty {
-            out += "(No narration, marks or clicks were captured.)\n"
-        } else {
-            out += lines.map(\.text).joined(separator: "\n") + "\n"
-        }
-        if let transcriptionNote {
-            out += "\nNote: my voice is missing from this text (\(transcriptionNote)). Go by the pictures, marks and clicks.\n"
-        } else if speech.isEmpty {
-            out += "\nNote: no speech was detected in the narration.\n"
-        }
-        if let speechNote { out += "\nNote: \(speechNote)\n" }
-        return out
     }
 }

@@ -41,8 +41,6 @@ struct SpeechStatus {
 
 /// On every page of setup: how far the speech model is. Says more when it's clicked.
 struct SpeechPill: View {
-    @ObservedObject private var cohere = CohereModel.shared
-    @ObservedObject private var apple = SpeechModel.shared
     @State var explains = false
 
     var body: some View {
@@ -75,7 +73,6 @@ struct SpeechPill: View {
         case .problem: Image(systemName: "pause.circle.fill").foregroundStyle(.secondary)
         }
     }
-
 }
 
 struct ProgressRing: View {
@@ -92,8 +89,8 @@ struct ProgressRing: View {
 
 struct SpeechExplanation: View {
     let status: SpeechStatus
-    @ObservedObject private var cohere = CohereModel.shared
-    @ObservedObject private var apple = SpeechModel.shared
+    private var cohere: CohereModel { .shared }
+    private var apple: SpeechModel { .shared }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {

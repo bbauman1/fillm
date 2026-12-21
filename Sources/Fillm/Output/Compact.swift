@@ -55,6 +55,7 @@ enum Compact {
         let image: CGImage
     }
 
+    @concurrent
     static func make(_ transcript: Transcript, video: URL, options: Options = Options()) async -> Result {
         let plan = await Keyframes.choose(events: transcript.events, speech: transcript.speech, motions: transcript.motions,
                                           cursorSamples: transcript.cursorSamples, duration: transcript.duration,

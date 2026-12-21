@@ -39,7 +39,7 @@ enum PermissionCheck {
             delegate.closeEverything()
             try? fm.removeItem(at: Output.cacheRoot)
         }
-        let capture: (Recorder, URL, Bool) async throws -> Void = { try $0.pretend(to: $1, preset: .balanced, sound: $2) }
+        let capture: RecordingSession.Pretend = { try await $0.pretend(to: $1, preset: .balanced, sound: $2) }
         func record(_ seconds: Double = 1.5) async -> String {
             delegate.toggleRecording()
             await pause(seconds)
@@ -93,7 +93,7 @@ enum PermissionCheck {
         Settings.shared.offeredAutoPaste = nil
         note("everything on but pasting, nothing said", await record())
         note("the same, again the same day", await record())
-        RecordingSession.pretend = { r, u, _ in try r.pretend(to: u, preset: .balanced, sound: false) }
+        RecordingSession.pretend = { r, u, _ in try await r.pretend(to: u, preset: .balanced, sound: false) }
         note("microphone sends nothing", await record())
         RecordingSession.pretend = capture
         delegate.toggleRecording(); await pause(1)

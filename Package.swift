@@ -13,7 +13,14 @@ let package = Package(
             name: "Fillm",
             dependencies: [.product(name: "FluidAudio", package: "FluidAudio")],
             path: "Sources/Fillm",
-            swiftSettings: [.swiftLanguageMode(.v5)],
+            swiftSettings: [
+                .swiftLanguageMode(.v6),
+                // What later versions of Swift do by themselves.
+                .enableUpcomingFeature("ExistentialAny"),
+                .enableUpcomingFeature("MemberImportVisibility"),
+                .enableUpcomingFeature("InferIsolatedConformances"),
+                .enableUpcomingFeature("NonisolatedNonsendingByDefault"),
+            ],
             linkerSettings: [
                 .linkedFramework("ScreenCaptureKit"),
                 .linkedFramework("Carbon"),

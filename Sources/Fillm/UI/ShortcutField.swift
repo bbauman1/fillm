@@ -1,12 +1,13 @@
 import AppKit
 import Carbon
+import Observation
 import SwiftUI
 
 /// Shows a shortcut. Click it and press another one, esc to keep it, or delete to have none.
 struct ShortcutField: View {
     let action: Shortcuts.Action
-    @ObservedObject var shortcuts = Shortcuts.shared
-    @StateObject private var typing = ShortcutTyping()
+    private var shortcuts: Shortcuts { .shared }
+    @State private var typing = ShortcutTyping()
 
     var body: some View {
         VStack(alignment: .trailing, spacing: 4) {
@@ -29,18 +30,18 @@ struct ShortcutField: View {
 }
 
 /// Listens for a new shortcut. Fillm's own are off until then.
-@MainActor
-final class ShortcutTyping: ObservableObject {
-    @Published private(set) var isOn = false
+@MainActor @Observable
+final class ShortcutTyping {
+    private(set) var isOn = false
     /// The modifiers that are down.
-    @Published private(set) var held = ""
-    @Published private(set) var objection: String?
+    private(set) var held = ""
+    private(set) var objection: String?
     private static weak var current: ShortcutTyping?
-    private var action = Shortcuts.Action.record
-    private var monitor: Any?
-    private var resigned: NSObjectProtocol?
+    @ObservationIgnored private var action = Shortcuts.Action.record
+    @ObservationIgnored private var monitor: Any?
+    @ObservationIgnored private var resigned: (any NSObjectProtocol)?
     /// A modifier that could be meant by itself, until anything else is pressed.
-    private var lone: Int?
+    @ObservationIgnored private var lone: Int?
 
     func start(_ action: Shortcuts.Action) {
         Self.current?.stop()
@@ -48,7 +49,9 @@ final class ShortcutTyping: ObservableObject {
         (self.action, objection, held, lone, isOn) = (action, nil, "", nil, true)
         Shortcuts.shared.pause(true)
         monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .flagsChanged, .leftMouseDown, .rightMouseDown]) { [weak self] e in
-            MainActor.assumeIsolated { self?.handle(e) == true ? nil : e }
+            // A click has no key code, and asking for it fails.
+            let type = e.type, flags = e.modifierFlags, code = type == .keyDown || type == .flagsChanged ? Int(e.keyCode) : 0
+            return MainActor.assumeIsolated { self?.handle(type, flags, keyCode: code) } == true ? nil : e
         }
         resigned = NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.stop() }
@@ -65,12 +68,11 @@ final class ShortcutTyping: ObservableObject {
     }
 
     /// True if the event was for this.
-    func handle(_ e: NSEvent) -> Bool {
-        let flags = e.modifierFlags
-        switch e.type {
+    func handle(_ type: NSEvent.EventType, _ flags: NSEvent.ModifierFlags, keyCode code: Int) -> Bool {
+        switch type {
         case .keyDown:
             lone = nil
-            let modifiers = Shortcut.carbon(flags), code = Int(e.keyCode)
+            let modifiers = Shortcut.carbon(flags)
             if modifiers == 0, code == kVK_Escape { stop(); return true }
             if modifiers == 0, code == kVK_Delete || code == kVK_ForwardDelete {
                 Shortcuts.shared.change(action, to: nil)
@@ -80,7 +82,7 @@ final class ShortcutTyping: ObservableObject {
             take(Shortcut(keyCode: code, modifiers: modifiers))
             return true
         case .flagsChanged:
-            let code = Int(e.keyCode), bits = flags.rawValue, key = LoneKeyMonitor.keys[code]
+            let bits = flags.rawValue, key = LoneKeyMonitor.keys[code]
             let names = [(NSEvent.ModifierFlags.control, "⌃"), (.option, "⌥"), (.shift, "⇧"), (.command, "⌘"), (.function, "fn")].filter { flags.contains($0.0) }.map(\.1)
             held = names.joined()
             if let key, bits & key.bit != 0 {
@@ -94,7 +96,7 @@ final class ShortcutTyping: ObservableObject {
             return true
         default: // A click, which also ends it. On the field itself, its button does.
             lone = nil
-            DispatchQueue.main.async { [weak self] in self?.stop() }
+            Task { @MainActor [weak self] in self?.stop() }
             return false
         }
     }
