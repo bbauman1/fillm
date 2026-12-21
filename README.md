@@ -4,7 +4,7 @@ Show your coding agent what's wrong instead of typing it out. Fillm is a tiny ma
 
 Everything happens on your Mac. Nothing is uploaded, and there's no account.
 
-<a href="https://github.com/bbauman1/fillm/releases/download/launch-video/Fillm-v4.mp4"><img src="docs/launch-video.jpg" width="360" alt="Watch the 45-second Fillm video"></a>
+https://github.com/user-attachments/assets/ffea1619-fdee-4048-9ae7-0ce57fd792a0
 
 **[Download Fillm](https://github.com/bbauman1/fillm/releases/latest/download/Fillm.dmg)** (Apple silicon, macOS 15 or later)
 
