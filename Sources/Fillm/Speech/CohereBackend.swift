@@ -2,18 +2,20 @@ import AppKit
 import AVFoundation
 import FluidAudio
 import NaturalLanguage
+import os
 import Speech
+import Synchronization
 
 /// Transcribes with Cohere's model while recording: it cuts what you say at pauses and works
 /// on each piece at once, so only the last one is left when you stop. It detects the language
 /// by itself. What it can't do is handed to Apple's model.
 final class CohereBackend: TranscriberBackend {
-    private struct Piece {
+    private struct Piece: Sendable {
         let start: TimeInterval
         let samples: [Float]
-        var seconds: Double { Double(samples.count) / SpeechCutter.rate }
+        var seconds: Double { Double(samples.count) / SpeechSound.rate }
     }
-    private struct Result {
+    private struct Result: Sendable {
         var lines: [SpeechSegment] = []
         /// Like "es". Only known by looking at the text, as the model doesn't say.
         var language: String?
@@ -22,27 +24,33 @@ final class CohereBackend: TranscriberBackend {
         var doubtful = false
         var lost = false
     }
-    private struct Loaded { let pipeline: CoherePipeline, models: CoherePipeline.LoadedModels }
+    private struct Loaded: Sendable { let pipeline: CoherePipeline, models: CoherePipeline.LoadedModels }
 
-    private let converter = AudioConverterBox(outputFormat: AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: SpeechCutter.rate, channels: 1, interleaved: false)!)
-    private let lock = NSLock()
-    /// What isn't cut yet, and when that began.
-    private var samples: [Float] = [], start: TimeInterval?
-    /// Where in `samples` the cutter is.
-    private var seen = 0
-    private var cutter = SpeechCutter()
-    private var model: Swift.Result<Loaded, Error>?
-    /// One piece after the other.
-    private var last: Task<[Result], Never>?
-    private var gaveUp = false
-    private(set) var note: String?
+    private struct State {
+        var converter = AudioConverterBox(outputFormat: SpeechSound.format)
+        /// What isn't cut yet, and when that began.
+        var samples: [Float] = [], start: TimeInterval?
+        /// Where in `samples` the cutter is.
+        var seen = 0
+        var cutter = SpeechCutter()
+        var model: Swift.Result<Loaded, any Error>?
+        /// One piece after the other.
+        var last: Task<[Result], Never>?
+        var gaveUp = false
+        var note: String?
+    }
 
+    private let state = Mutex(State())
+
+    var note: String? { state.withLock { $0.note } }
+
+    @concurrent
     static func loadModels() async throws -> (CoherePipeline, CoherePipeline.LoadedModels) {
         let folder = CohereFiles.folder
         let models = try await CoherePipeline.loadModels(encoderDir: folder, decoderDir: folder, vocabDir: folder, model: .transcribe2Nano)
         let pipeline = CoherePipeline()
         // The first run takes longer, so don't let that be what you said.
-        let hum = (0..<Int(SpeechCutter.rate * 2)).map { 0.05 * sin(Float($0) * 0.09) }
+        let hum = (0..<Int(SpeechSound.rate * 2)).map { 0.05 * sin(Float($0) * 0.09) }
         _ = try await pipeline.transcribeLong(audio: hum, models: models, language: .english, transcriptMode: .verbatim)
         return (pipeline, models)
     }
@@ -50,19 +58,19 @@ final class CohereBackend: TranscriberBackend {
     /// Doesn't wait for the model, as pieces can.
     func prepare() async throws {
         Task.detached(priority: .userInitiated) { [weak self] in
-            var result: Swift.Result<Loaded, Error>
+            let result: Swift.Result<Loaded, any Error>
             do {
                 let (pipeline, models) = try await Self.loadModels()
                 result = .success(Loaded(pipeline: pipeline, models: models))
             } catch { result = .failure(error) }
-            self?.lock.withLock { self?.model = result }
+            self?.state.withLock { $0.model = result }
         }
     }
 
     /// Waits for it, unless `finish` doesn't want to wait any longer.
     private func loaded() async throws -> Loaded {
         while true {
-            let (model, gaveUp) = lock.withLock { (self.model, self.gaveUp) }
+            let (model, gaveUp) = state.withLock { ($0.model, $0.gaveUp) }
             if let model { return try model.get() }
             if gaveUp { throw CancellationError() }
             try await Task.sleep(for: .milliseconds(30))
@@ -70,46 +78,44 @@ final class CohereBackend: TranscriberBackend {
     }
 
     func append(_ buffer: AVAudioPCMBuffer, at time: TimeInterval) {
-        guard let converted = converter.convert(buffer), let data = converted.floatChannelData?[0] else { return }
-        lock.withLock {
-            let end = start.map { $0 + Double(samples.count) / SpeechCutter.rate }
+        state.withLock { s in
+            guard let converted = s.converter.convert(buffer), let data = converted.floatChannelData?[0] else { return }
+            let end = s.start.map { $0 + Double(s.samples.count) / SpeechSound.rate }
             // Sound was missing for a moment, so count from here again.
-            if let end, abs(time - end) > 0.3 { cutRest() }
-            if start == nil { start = time }
-            samples.append(contentsOf: UnsafeBufferPointer(start: data, count: Int(converted.frameLength)))
-            while samples.count - seen >= SpeechCutter.frame {
-                let frame = samples[seen..<(seen + SpeechCutter.frame)]
-                seen += SpeechCutter.frame
-                if let cut = cutter.feed(frame) { take(cut.frames * SpeechCutter.frame, spoken: cut.spoken) }
+            if let end, abs(time - end) > 0.3 { cutRest(&s) }
+            if s.start == nil { s.start = time }
+            s.samples.append(contentsOf: UnsafeBufferPointer(start: data, count: Int(converted.frameLength)))
+            while s.samples.count - s.seen >= SpeechCutter.frame {
+                let frame = s.samples[s.seen..<(s.seen + SpeechCutter.frame)]
+                s.seen += SpeechCutter.frame
+                if let cut = s.cutter.feed(frame) { take(cut.frames * SpeechCutter.frame, spoken: cut.spoken, from: &s) }
             }
         }
     }
 
-    /// The first `count` samples are a piece. Only while locked.
-    private func take(_ count: Int, spoken: Bool) {
-        guard let began = start else { return }
-        if spoken { work(on: Piece(start: began, samples: Array(samples[..<count]))) }
-        samples.removeFirst(count)
-        seen -= count
-        start = began + Double(count) / SpeechCutter.rate
-    }
-
-    private func cutRest() {
-        take(samples.count, spoken: cutter.restIsSpoken)
-        samples = []
-        seen = 0
-        start = nil
-        cutter.restart()
-    }
-
-    private func work(on piece: Piece) {
-        let before = last
-        last = Task.detached(priority: .userInitiated) { [weak self] in
-            var results = await before?.value ?? []
-            guard let self else { return results }
-            results.append(await self.transcribe(piece, after: results.last))
-            return results
+    /// The first `count` samples are a piece.
+    private func take(_ count: Int, spoken: Bool, from s: inout State) {
+        guard let began = s.start else { return }
+        if spoken {
+            let piece = Piece(start: began, samples: Array(s.samples[..<count])), before = s.last
+            s.last = Task.detached(priority: .userInitiated) { [weak self] in
+                var results = await before?.value ?? []
+                guard let self else { return results }
+                results.append(await transcribe(piece, after: results.last))
+                return results
+            }
         }
+        s.samples.removeFirst(count)
+        s.seen -= count
+        s.start = began + Double(count) / SpeechSound.rate
+    }
+
+    private func cutRest(_ s: inout State) {
+        take(s.samples.count, spoken: s.cutter.restIsSpoken, from: &s)
+        s.samples = []
+        s.seen = 0
+        s.start = nil
+        s.cutter.restart()
     }
 
     private func transcribe(_ piece: Piece, after previous: Result?) async -> Result {
@@ -141,25 +147,24 @@ final class CohereBackend: TranscriberBackend {
 
     /// With Apple's model, if it's there already.
     private func appleLines(_ piece: Piece, _ locale: Locale) async throws -> [SpeechSegment] {
-        let backend: TranscriberBackend
-        if #available(macOS 26, *) { backend = AnalyzerBackend(locale: locale) } else { backend = SFBackend(locale: locale) }
+        let backend = appleBackend(for: locale)
         try await backend.prepare()
-        if let buffer = AVAudioPCMBuffer(pcmFormat: converter.outputFormat, frameCapacity: AVAudioFrameCount(piece.samples.count)) {
-            buffer.frameLength = buffer.frameCapacity
-            piece.samples.withUnsafeBufferPointer { buffer.floatChannelData![0].update(from: $0.baseAddress!, count: $0.count) }
-            backend.append(buffer, at: piece.start)
-        }
+        if let buffer = SpeechSound(samples: piece.samples, at: piece.start).buffer { backend.append(buffer, at: piece.start) }
         return await backend.finish()
     }
 
     func finish() async -> [SpeechSegment] {
-        let last = lock.withLock { cutRest(); return self.last }
+        let last = state.withLock { s in
+            cutRest(&s)
+            return s.last
+        }
         // Usually long done. The first time after an update of macOS or Fillm it can take half a minute,
         // and giving up would lose what was said.
-        for _ in 0..<1200 where last != nil && lock.withLock({ model == nil }) { try? await Task.sleep(for: .milliseconds(50)) }
-        lock.withLock { gaveUp = true }
+        for _ in 0..<1200 where last != nil && state.withLock({ $0.model == nil }) { try? await Task.sleep(for: .milliseconds(50)) }
+        state.withLock { $0.gaveUp = true }
         let results = await last?.value ?? []
-        note = Self.note(results)
+        let note = Self.note(results)
+        state.withLock { $0.note = note }
         return results.flatMap(\.lines)
     }
 
@@ -227,84 +232,4 @@ final class CohereBackend: TranscriberBackend {
         if results.contains(where: \.lost) { notes.append("Some of what I said couldn't be transcribed and is missing.") }
         return notes.isEmpty ? nil : notes.joined(separator: " ")
     }
-}
-
-/// Finds where to cut speech: in pauses, or after a while at the quietest spot.
-struct SpeechCutter {
-    static let rate = 16_000.0
-    /// A tenth of a second.
-    static let frame = 1600
-    /// Shorter pieces have more mistakes, and longer ones leave more to do at the end.
-    private let shortest = 60, longest = 250
-    /// How loud each frame was, in dB.
-    private var levels: [Float] = []
-    /// How loud you were in the last piece.
-    private var voice: Float?
-    /// How loud it was between the words.
-    private var floor: Float = -100
-
-    /// The level that a tenth of the frames are above.
-    private var loud: Float { levels.sorted()[min(levels.count - 1, levels.count * 9 / 10)] }
-
-    var restIsSpoken: Bool {
-        guard levels.count >= 2, loud > -50 else { return false }
-        // A bit of noise after the last word would become a word.
-        if levels.count < 10, let voice { return loud > max(voice - 10, floor + 6) }
-        return true
-    }
-
-    mutating func restart() { levels = [] }
-
-    /// Returns how many frames to take, if it's time to.
-    mutating func feed(_ samples: ArraySlice<Float>) -> (frames: Int, spoken: Bool)? {
-        levels.append(10 * log10(max(1e-9, samples.reduce(0) { $0 + $1 * $1 } / Float(max(1, samples.count)))))
-        let n = levels.count
-        guard n >= shortest else { return nil }
-        let cut: Int
-        if levels.suffix(5).max()! < loud - 12 {
-            cut = n - 2
-        } else if n >= longest {
-            let quiet = { [levels] (i: Int) in levels[i...(i + 2)].reduce(0, +) }
-            cut = ((n - 80)..<(n - 3)).min { quiet($0) < quiet($1) }! + 1
-        } else { return nil }
-        let spoken = restIsSpoken
-        if spoken {
-            voice = loud
-            floor = levels.sorted()[n / 20]
-        }
-        levels.removeFirst(cut)
-        return (cut, spoken)
-    }
-}
-
-/// Splits text into readable lines with times: at the ends of sentences, at pauses longer than 0.8 s,
-/// or when a line gets long. Takes the text as it is, as not every language has spaces.
-func speechLines(_ text: String, _ words: [(text: String, start: TimeInterval, end: TimeInterval)], from offset: TimeInterval, seconds: Double) -> [SpeechSegment] {
-    var out: [SpeechSegment] = []
-    /// Where the line starts in the text, and its times.
-    var line: (from: String.Index, start: TimeInterval, end: TimeInterval)?
-    var place = text.startIndex
-    func close(at end: String.Index) {
-        guard let l = line else { return }
-        let t = text[l.from..<end].trimmingCharacters(in: .whitespacesAndNewlines)
-        if !t.isEmpty { out.append(SpeechSegment(start: offset + l.start, end: offset + l.end, text: t)) }
-        line = nil
-    }
-    for w in words {
-        guard !w.text.isEmpty, let found = text.range(of: w.text, range: place..<text.endIndex) else { continue }
-        if let l = line {
-            let t = text[l.from..<found.lowerBound].trimmingCharacters(in: .whitespacesAndNewlines)
-            // Marks that Chinese and Japanese end a sentence with have no space after them.
-            let ended = t.last.map { "。？！".contains($0) || (".?!…".contains($0) && text[found.lowerBound...].startIndex > l.from && text[text.index(before: found.lowerBound)].isWhitespace) } ?? false
-            let wide = t.unicodeScalars.contains { (0x2E80...0xD7FF).contains($0.value) }
-            if ended || w.start - l.end > 0.8 || t.count >= (wide ? 45 : 110) { close(at: found.lowerBound) }
-        }
-        if line == nil { line = (out.isEmpty ? text.startIndex : found.lowerBound, w.start, w.end) }
-        line!.end = max(line!.end, w.end)
-        place = found.upperBound
-    }
-    // Without any times, it's one line.
-    if line == nil, out.isEmpty { line = (text.startIndex, 0, seconds) }
-    close(at: text.endIndex)
-    return out
 }

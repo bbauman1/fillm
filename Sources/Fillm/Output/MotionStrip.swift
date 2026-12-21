@@ -7,6 +7,7 @@ enum MotionStrip {
     private static let band = 22, gap = 8
 
     /// Makes the strips for the given motions, keyed by the index that came with each.
+    @concurrent
     static func make(_ motions: [(index: Int, motion: Motion)], in video: URL) async -> [Int: CGImage] {
         let tiles = motions.flatMap { item in item.motion.tileTimes.map { (index: item.index, motion: item.motion, time: $0) } }
         let crops = await Keyframes.images(at: tiles.map(\.time), in: video) { i, image in

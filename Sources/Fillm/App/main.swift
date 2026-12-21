@@ -6,9 +6,8 @@ OldName.migrate()
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
 let arguments = CommandLine.arguments
-// Top-level code runs on the main thread, but the compiler doesn't treat it as
-// main-actor isolated in Swift 5 mode. Kept global because `delegate` is weak.
-let delegate = MainActor.assumeIsolated { AppDelegate() }
+// Kept here because the app's `delegate` is weak.
+let delegate = AppDelegate()
 let checks: [String: @MainActor (URL) async throws -> Void] = [
     "--check-capture": { try await CaptureFilter.check(writingTo: $0) },
     "--finder-picture": { try await SetupPictures.finder(to: $0) },

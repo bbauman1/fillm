@@ -1,6 +1,7 @@
 import AppKit
 import AVFoundation
 import Carbon
+import os
 
 /// Checks voice notes with the real shortcut, clipboard and paste, but with a sound file as the voice.
 @MainActor
@@ -113,14 +114,15 @@ enum NoteCheck {
 
     /// Listens to the real microphone for 2 seconds. Only writes down that sound came, not what it was.
     static func microphone(writingTo url: URL) async throws {
-        let microphone = Microphone(), lock = NSLock()
-        var frames = 0, last = 0.0, peak: Float = 0, format = ""
+        struct Heard { var frames = 0, last = 0.0, peak: Float = 0, format = "" }
+        let microphone = Microphone(), heard = OSAllocatedUnfairLock(initialState: Heard())
         microphone.onBuffer = { buffer, time in
-            lock.withLock {
-                frames += Int(buffer.frameLength)
-                last = time
-                peak = max(peak, Recorder.peak(buffer))
-                format = "\(buffer.format)"
+            let frames = Int(buffer.frameLength), peak = Recorder.peak(buffer), format = "\(buffer.format)"
+            heard.withLock {
+                $0.frames += frames
+                $0.last = time
+                $0.peak = max($0.peak, peak)
+                $0.format = format
             }
         }
         let began = Date()
@@ -130,6 +132,7 @@ enum NoteCheck {
         try await Task.sleep(for: .seconds(2))
         let elapsed = microphone.elapsed, stopping = Date()
         await microphone.stop()
+        let (frames, last, peak, format) = heard.withLock { ($0.frames, $0.last, $0.peak, $0.format) }
         try "first sound after \(delay) s, \(Double(frames) / 48_000) s of sound in \(elapsed) s, last buffer at \(last), heard something: \(peak > 0), \(format), stopped in \(Date().timeIntervalSince(stopping)) s\n"
             .write(to: url, atomically: true, encoding: .utf8)
     }

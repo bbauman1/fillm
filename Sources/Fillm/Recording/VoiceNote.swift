@@ -2,7 +2,7 @@ import AppKit
 import AVFoundation
 
 /// Only what you said, without a picture of anything.
-struct VoiceNote: Codable {
+struct VoiceNote: Codable, Sendable {
     var recordedAt: Date
     var duration: TimeInterval
     var text: String
@@ -22,6 +22,7 @@ struct VoiceNote: Codable {
         return (try? Data(contentsOf: folder.appendingPathComponent(folder.lastPathComponent).appendingPathExtension("json"))).flatMap { try? decoder.decode(VoiceNote.self, from: $0) }
     }
 
+    @MainActor
     func copy(to pb: NSPasteboard = Output.pasteboard) {
         pb.prepareForNewContents(with: .currentHostOnly)
         pb.setString(text, forType: .string)
@@ -37,68 +38,6 @@ struct VoiceNote: Codable {
 
     private static func hasNoSpaces(_ c: Unicode.Scalar) -> Bool {
         (0x3000...0x30FF).contains(c.value) || (0x3400...0x9FFF).contains(c.value) || (0xFF00...0xFFEF).contains(c.value)
-    }
-}
-
-/// The microphone alone. Unlike ScreenCaptureKit's, it works without Screen Recording.
-final class Microphone: NSObject, AVCaptureAudioDataOutputSampleBufferDelegate {
-    /// Called on a background queue with each buffer and its time since the first one.
-    var onBuffer: ((AVAudioPCMBuffer, TimeInterval) -> Void)?
-    /// It was unplugged, or stopped for another reason.
-    var onGone: (() -> Void)?
-
-    private let session = AVCaptureSession()
-    private let control = DispatchQueue(label: "fillm.microphone", qos: .userInitiated)
-    private let samples = DispatchQueue(label: "fillm.microphone.samples", qos: .userInteractive)
-    private let lock = NSLock()
-    private var first: CMTime?
-    private var observers: [NSObjectProtocol] = []
-
-    var gotSound: Bool { lock.withLock { first != nil } }
-
-    /// Seconds since the first sound.
-    var elapsed: TimeInterval {
-        guard let first = lock.withLock({ first }) else { return 0 }
-        return max(0, CMClockGetTime(CMClockGetHostTimeClock()).seconds - first.seconds)
-    }
-
-    func start() throws {
-        guard let device = AVCaptureDevice.default(for: .audio) else { throw RecorderError.writer("No microphone was found.") }
-        let input = try AVCaptureDeviceInput(device: device), output = AVCaptureAudioDataOutput()
-        output.audioSettings = [AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: 48_000, AVNumberOfChannelsKey: 1,
-                                AVLinearPCMBitDepthKey: 32, AVLinearPCMIsFloatKey: true, AVLinearPCMIsNonInterleaved: true]
-        output.setSampleBufferDelegate(self, queue: samples)
-        guard session.canAddInput(input), session.canAddOutput(output) else { throw RecorderError.writer("The microphone can't be used right now.") }
-        session.addInput(input)
-        session.addOutput(output)
-        for (name, object) in [(AVCaptureSession.runtimeErrorNotification, session as AnyObject), (AVCaptureDevice.wasDisconnectedNotification, device)] {
-            observers.append(NotificationCenter.default.addObserver(forName: name, object: object, queue: .main) { [weak self] _ in self?.onGone?() })
-        }
-        // Takes a moment, longer with headphones.
-        control.async { [session] in session.startRunning() }
-    }
-
-    /// Returns once the last sound was handed over.
-    func stop() async {
-        observers.forEach(NotificationCenter.default.removeObserver)
-        observers = []
-        _ = await within(3) { [self] in
-            await withCheckedContinuation { c in
-                control.async { [self] in
-                    session.stopRunning()
-                    samples.async { c.resume() }
-                }
-            }
-        }
-    }
-
-    func captureOutput(_ output: AVCaptureOutput, didOutput buffer: CMSampleBuffer, from connection: AVCaptureConnection) {
-        let time = buffer.presentationTimeStamp
-        let start = lock.withLock { () -> CMTime in
-            if first == nil { first = time }
-            return first ?? time
-        }
-        if let pcm = Recorder.pcmBuffer(from: buffer) { onBuffer?(pcm, (time - start).seconds) }
     }
 }
 
@@ -133,9 +72,9 @@ final class VoiceNoteSession {
         microphone.onBuffer = { [weak self] buffer, time in
             transcriber.append(buffer, at: time)
             let level = Recorder.peak(buffer)
-            DispatchQueue.main.async { if let bar = self?.bar { bar.peak = max(bar.peak, level) } }
+            Task { @MainActor in self?.bar.heard(level) }
         }
-        microphone.onGone = { [weak self] in MainActor.assumeIsolated { self?.onStopRequested?() } }
+        microphone.onGone = { [weak self] in self?.onStopRequested?() }
     }
 
     func start() throws {
@@ -143,7 +82,7 @@ final class VoiceNoteSession {
         let folder = try Output.newRecordingFolder("voice").folder
         self.folder = folder
         do {
-            if let voice = Self.voice { SpeechCheck.play(voice, into: transcriber, clock: bar.elapsed) } else { try microphone.start() }
+            if let voice = Self.voice { SpeechCheck.play(voice, into: transcriber, clock: { [began] in Date().timeIntervalSince(began) }) } else { try microphone.start() }
         } catch {
             try? FileManager.default.removeItem(at: folder)
             throw error

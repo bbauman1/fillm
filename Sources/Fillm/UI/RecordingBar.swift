@@ -1,6 +1,7 @@
 import AppKit
 import AVFoundation
 import Carbon
+import Observation
 import SwiftUI
 
 /// A borderless window that never takes the keyboard from the app in front.
@@ -27,8 +28,8 @@ private final class FirstMouseHost: NSHostingView<AnyView> {
 
 /// One bar at the top of the screen for a whole recording: the controls, then a moment of
 /// finishing, then where it went. It changes shape in place.
-@MainActor
-final class BarModel: ObservableObject {
+@MainActor @Observable
+final class BarModel {
     enum Phase: Int { case recording, finishing, result }
 
     struct Action: Identifiable {
@@ -39,44 +40,44 @@ final class BarModel: ObservableObject {
         var id: String { title }
     }
 
-    @Published var phase = Phase.recording
+    var phase = Phase.recording
 
     // While recording
-    @Published var seconds = 0
+    var seconds = 0
     /// The last few levels, oldest first. From 0 to 1.
-    @Published var levels = [CGFloat](repeating: 0, count: 5)
-    @Published var drawing = false
+    var levels = [CGFloat](repeating: 0, count: 5)
+    var drawing = false
     /// Without holding Control, until it's turned off.
-    @Published var drawingStays = false
+    var drawingStays = false
     /// Recording without a microphone.
-    @Published var silent = false
+    var silent = false
     /// Records the voice only, so there's nothing to draw on.
     let voiceNote: Bool
     /// Only useful if drawings stay. The shortcut always works.
     let showsClear: Bool
-    var onDraw: () -> Void = {}
-    var onClear: () -> Void = {}
-    var onStop: () -> Void = {}
+    @ObservationIgnored var onDraw: () -> Void = {}
+    @ObservationIgnored var onClear: () -> Void = {}
+    @ObservationIgnored var onStop: () -> Void = {}
 
     // Finishing
     /// Until the speech model is there.
-    @Published var waiting = false
-    var onSkip: () -> Void = {}
-    var onCancel: () -> Void = {}
+    var waiting = false
+    @ObservationIgnored var onSkip: () -> Void = {}
+    @ObservationIgnored var onCancel: () -> Void = {}
 
     // Afterwards
-    @Published var title = " "
-    @Published var detail = " "
-    @Published var picture: NSImage?
+    var title = " "
+    var detail = " "
+    var picture: NSImage?
     /// The voice is missing from what was copied.
-    @Published var warning = false
+    var warning = false
     /// Shows what else can be done.
-    @Published var open = false
-    @Published var actions: [Action] = []
-    var files: () -> [URL] = { [] }
+    var open = false
+    var actions: [Action] = []
+    @ObservationIgnored var files: () -> [URL] = { [] }
 
     /// Where the glass is in its window, from the top left.
-    var frame = CGRect.zero
+    @ObservationIgnored var frame = CGRect.zero
 
     init(showsClear: Bool, voiceNote: Bool = false) {
         self.showsClear = showsClear
@@ -110,8 +111,8 @@ private struct Morph: Layout {
 }
 
 struct BarView: View {
-    @ObservedObject var model: BarModel
-    @ObservedObject private var shortcuts = Shortcuts.shared
+    let model: BarModel
+    private var shortcuts: Shortcuts { .shared }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// To see it without the system setting: `-reduceMotion YES`
     static let reduced = UserDefaults.standard.bool(forKey: "reduceMotion")
@@ -259,7 +260,7 @@ struct BarView: View {
 
 /// How far the speech model is, for someone who has already said something.
 struct WaitingForSpeech: View {
-    @ObservedObject private var cohere = CohereModel.shared
+    private var cohere: CohereModel { .shared }
 
     var body: some View {
         HStack(spacing: 8) {
@@ -322,7 +323,7 @@ final class FloatingBar {
 
     var elapsed: () -> TimeInterval = { 0 }
     /// The loudest sample since the level was last drawn.
-    var peak: Float = 0
+    private var peak: Float = 0
     private var micLevel = MicLevel()
     private var timer: Timer?
     private var ticks = 0
@@ -350,10 +351,11 @@ final class FloatingBar {
         if !Settings.shared.isInvisible { panel.orderFrontRegardless() }
         follow(NSEvent.mouseLocation)
         // Often enough to take a click right after the pointer arrives.
-        let t = Timer(timeInterval: 1.0 / 30, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.tick() } }
-        RunLoop.main.add(t, forMode: .common)
-        timer = t
+        timer = .onMain(every: 1.0 / 30) { [weak self] in self?.tick() }
     }
+
+    /// A level from the microphone.
+    func heard(_ level: Float) { peak = max(peak, level) }
 
     private func tick() {
         follow(NSEvent.mouseLocation)
@@ -490,7 +492,7 @@ final class FloatingBar {
         resting = NSEvent.mouseLocation
         moveOnScreen()
         // Once the new texts are laid out, so that they fade in where they belong.
-        DispatchQueue.main.async { model.phase = .result }
+        Task { @MainActor in model.phase = .result }
     }
 
     /// If the bar was dragged far down, there's no room to open it.

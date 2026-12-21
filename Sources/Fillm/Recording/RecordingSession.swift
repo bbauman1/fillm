@@ -1,7 +1,6 @@
 import AppKit
 import AVFoundation
 import Carbon
-import ScreenCaptureKit
 
 /// One recording, from the hotkey press to files on the clipboard.
 @MainActor
@@ -32,11 +31,13 @@ final class RecordingSession {
     private(set) var transcriptionProblem: String?
 
     /// For checks: what to do in place of capturing the screen.
-    static var pretend: ((Recorder, URL, Bool) async throws -> Void)?
+    static var pretend: Pretend?
+    /// Fills in for the screen and the microphone, which a check can't always have.
+    typealias Pretend = @MainActor (Recorder, URL, Bool) async throws -> Void
     /// For checks: a sound file to hear in place of the microphone.
     static var voice: AVAudioFile?
 
-    var onFatalError: ((Error) -> Void)?
+    var onFatalError: ((any Error) -> Void)?
     var onStopRequested: (() -> Void)?
     /// A stroke was finished, though it may still turn out to be an accident.
     var onStroke: (() -> Void)?
@@ -78,10 +79,10 @@ final class RecordingSession {
         let transcriber = self.transcriber
         recorder.onMicBuffer = { buffer, time in transcriber.append(buffer, at: time) }
         recorder.onMicLevel = { [weak self] level in
-            DispatchQueue.main.async { if let bar = self?.bar { bar.peak = max(bar.peak, level) } }
+            Task { @MainActor in self?.bar.heard(level) }
         }
         recorder.onError = { [weak self] error in
-            DispatchQueue.main.async { self?.onFatalError?(error) }
+            Task { @MainActor in self?.onFatalError?(error) }
         }
     }
 
@@ -95,26 +96,16 @@ final class RecordingSession {
         bar.show()
 
         do {
-            if let pretend = Self.pretend {
-                let (folder, stem) = try Output.newRecordingFolder()
-                (self.folder, self.stem) = (folder, stem)
-                try await pretend(recorder, folder.appendingPathComponent("\(stem).mp4"), microphone && Self.voice == nil)
-                if let voice = Self.voice { SpeechCheck.play(voice, into: transcriber, clock: { [recorder] in recorder.elapsed }) }
-                return
-            }
-            let content = try await CaptureFilter.content(waitingFor: overlay.panel)
-            guard let displayID = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID,
-                  let display = content.displays.first(where: { $0.displayID == displayID }) ?? content.displays.first
-            else { throw RecorderError.writer("No display found to record.") }
-
-            let filter = CaptureFilter.make(display: display, content: content, overlay: overlay.panel)
-
+            // Before there's a folder, as macOS may ask for Screen Recording here and never get an answer.
+            if Self.pretend == nil { try await recorder.find(display: screen.displayID, overlay: CGWindowID(overlay.panel.windowNumber)) }
             let (folder, stem) = try Output.newRecordingFolder()
-            self.folder = folder
-            self.stem = stem
-            let url = folder.appendingPathComponent("\(stem).mp4")
-            try await recorder.start(display: display, filter: filter, to: url, preset: Settings.shared.quality,
-                                     microphone: microphone && Self.voice == nil)
+            (self.folder, self.stem) = (folder, stem)
+            let url = folder.appendingPathComponent("\(stem).mp4"), sound = microphone && Self.voice == nil
+            if let pretend = Self.pretend {
+                try await pretend(recorder, url, sound)
+            } else {
+                try await recorder.start(to: url, preset: Settings.shared.quality, microphone: sound)
+            }
             if let voice = Self.voice { SpeechCheck.play(voice, into: transcriber, clock: { [recorder] in recorder.elapsed }) }
         } catch {
             if !abandoned { closeAll() }

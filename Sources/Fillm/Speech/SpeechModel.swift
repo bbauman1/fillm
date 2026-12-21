@@ -1,9 +1,10 @@
 import Foundation
+import Observation
 import Speech
 
 /// Whether macOS has Apple's speech model, the backup for Cohere's. Fillm never downloads it.
-@MainActor
-final class SpeechModel: ObservableObject {
+@MainActor @Observable
+final class SpeechModel {
     enum State: Equatable {
         case checking, ready
         /// Why speech can't be recognized with it on this Mac.
@@ -11,8 +12,11 @@ final class SpeechModel: ObservableObject {
     }
 
     static let shared = SpeechModel()
-    @Published var state = State.checking
-    private var task: Task<Void, Never>?
+    private(set) var state = State.checking
+    @ObservationIgnored private var task: Task<Void, Never>?
+
+    /// For pictures: as if this was how it is.
+    func pretend(_ state: State) { self.state = state }
 
     func load() {
         guard task == nil else { return }

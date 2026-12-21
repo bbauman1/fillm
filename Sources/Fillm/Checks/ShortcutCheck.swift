@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 import Carbon
 
 /// Changes shortcuts with made-up key events, in settings of its own.
@@ -85,14 +86,11 @@ enum ShortcutCheck {
         Shortcuts.shared = s
         s.start(Dictionary(uniqueKeysWithValues: Shortcuts.Action.allCases.map { ($0, { _ in }) }))
         note("the defaults: \(Shortcuts.Action.allCases.compactMap { s.label($0) })", Shortcuts.Action.allCases.map { s.label($0) } == ["⌥⇧R", "right ⌘", "⌥⇧D", "⌥⇧C"])
-        func event(_ type: NSEvent.EventType, _ code: Int, _ flags: UInt) -> NSEvent? {
-            NSEvent.keyEvent(with: type, location: .zero, modifierFlags: .init(rawValue: flags), timestamp: 0, windowNumber: 0, context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: UInt16(code))
-        }
         /// Types something into the field, and says what it's set to and what was wrong.
         func type(_ action: Shortcuts.Action, _ events: [(NSEvent.EventType, Int, NSEvent.ModifierFlags, UInt)]) -> (String?, String?) {
             let typing = ShortcutTyping()
             typing.start(action)
-            for e in events { if typing.isOn, let e = event(e.0, e.1, e.2.rawValue | e.3) { _ = typing.handle(e) } }
+            for e in events where typing.isOn { _ = typing.handle(e.0, .init(rawValue: e.2.rawValue | e.3), keyCode: e.1) }
             typing.stop()
             return (s.set[action]?.label, typing.objection)
         }

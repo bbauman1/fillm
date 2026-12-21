@@ -8,7 +8,7 @@ struct LoneKey {
     /// Another key this soon after that means it was a shortcut all along. Later, it doesn't throw away what you said.
     static let canCancel: TimeInterval = 1
 
-    enum Action: Equatable {
+    enum Action: Equatable, Sendable {
         /// A normal shortcut, with any other key.
         case press
         case tap(second: Bool)
@@ -94,7 +94,7 @@ final class LoneKeyMonitor {
     static let shared = LoneKeyMonitor()
 
     /// The keys that work alone: those on the right, and fn. By key code, with the bit that tells right from left.
-    static let keys: [Int: (name: String, symbol: String, bit: UInt)] = [
+    nonisolated static let keys: [Int: (name: String, symbol: String, bit: UInt)] = [
         54: ("right ⌘", "⌘", 0x10), 61: ("right ⌥", "⌥", 0x40), 60: ("right ⇧", "⇧", 0x04), 62: ("right ⌃", "⌃", 0x2000),
         63: ("fn", "fn", NSEvent.ModifierFlags.function.rawValue),
     ]
@@ -147,9 +147,7 @@ final class LoneKeyMonitor {
         // Only while one is down: to notice a hold, and other keys. Counting presses doesn't tell which they were.
         if watched.values.contains(where: \.key.isDown) {
             guard timer == nil else { return }
-            let t = Timer(timeInterval: 0.02, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.poll() } }
-            RunLoop.main.add(t, forMode: .common)
-            timer = t
+            timer = .onMain(every: 0.02) { [weak self] in self?.poll() }
         } else {
             timer?.invalidate()
             timer = nil

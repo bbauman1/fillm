@@ -246,6 +246,7 @@ enum Keyframes {
     }
 
     /// Picks the key moments of a finished recording, in frame time order.
+    @concurrent
     static func choose(events: [TimelineEvent], speech: [SpeechSegment], motions: [Motion],
                        cursorSamples: [(TimeInterval, CGPoint)], duration: TimeInterval,
                        video: URL, maxFrames: Int = maxFrames) async -> (kept: [Candidate], dropped: [Frame]) {
@@ -264,6 +265,7 @@ enum Keyframes {
     }
 
     /// Finds the key moments of a finished recording and makes a still of each.
+    @concurrent
     static func make(events: [TimelineEvent], speech: [SpeechSegment], motions: [Motion],
                      cursorSamples: [(TimeInterval, CGPoint)], duration: TimeInterval,
                      video: URL, maxSeparateImages: Int = maxSeparateImages) async -> Result {
@@ -292,8 +294,9 @@ enum Keyframes {
     }
 
     /// Decodes the video at each time, a few at once, and maps each image. Times that fail are left out.
-    static func images<T>(at times: [TimeInterval], in video: URL, maxSize: CGSize = .zero,
-                                  _ map: @escaping (Int, CGImage) -> T?) async -> [Int: T] {
+    @concurrent
+    static func images<T: Sendable>(at times: [TimeInterval], in video: URL, maxSize: CGSize = .zero,
+                                    _ map: @escaping @Sendable (Int, CGImage) -> T?) async -> [Int: T] {
         let workers = min(4, times.count)
         return await withTaskGroup(of: [(Int, T)].self) { group in
             for w in 0..<workers {
@@ -319,6 +322,7 @@ enum Keyframes {
     }
 
     /// When the screen looked most different from before, for a change that went back to how it was.
+    @concurrent
     static func peak(of motion: Motion, before: Thumbnail?, in video: URL, cursorSamples: [(TimeInterval, CGPoint)]) async -> TimeInterval? {
         // Between two changes the screen stands still.
         let all = zip(motion.changes, motion.changes.dropFirst()).map { ($0 + $1) / 2 }
