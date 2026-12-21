@@ -29,11 +29,9 @@ enum SpeechLanguage {
 
     struct NotSupported: LocalizedError {
         let language: String
-        /// On macOS 15, where Dictation may download it.
-        var canBeAdded = false
         /// What the recording's note says.
         var errorDescription: String? { "Fillm can't transcribe \(language) yet" }
         /// What setup and Settings say.
-        var explanation: String { "Fillm can't transcribe \(language) yet. Your recordings will include pictures and marks, but no transcript." + (canBeAdded ? " Adding the language in System Settings › Keyboard › Dictation may help." : "") }
+        var explanation: String { "Fillm can't transcribe \(language) yet. Your recordings will include pictures and marks, but no transcript." }
     }
 }

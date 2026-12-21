@@ -19,10 +19,9 @@ enum WindowCheck {
                                           note: VoiceNote(recordedAt: now, duration: 12, text: "Rename the button to Save"))] + [("Move the history up here", 51, 60), ("This button is too small", 34, 4000), ("Pause my music first", 80, 9000)].map {
             .init(folder: folder, recordedAt: now.addingTimeInterval(-$0.2), duration: $0.1, words: $0.0)
         }
-        let suffix = Frosted.forced ? "-macos15" : ""
 
         for dark in [false, true] {
-            let mode = (dark ? "dark" : "light") + suffix
+            let mode = dark ? "dark" : "light"
             guard let image = NSImage(contentsOf: folder.appendingPathComponent("backdrop-\(dark ? "dark" : "light").png")) else { throw CocoaError(.fileNoSuchFile) }
             NSApp.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
             let backdrop = NSWindow(contentRect: screen.frame, styleMask: .borderless, backing: .buffered, defer: false)
@@ -188,7 +187,7 @@ enum WindowCheck {
             try await Task.sleep(for: .milliseconds(300))
             note("\(mode): menu opens", outcome.withLock { $0 })
         }
-        try report.joined(separator: "\n").appending("\n").write(to: folder.appendingPathComponent("window-check\(suffix).txt"), atomically: true, encoding: .utf8)
+        try report.joined(separator: "\n").appending("\n").write(to: folder.appendingPathComponent("window-check.txt"), atomically: true, encoding: .utf8)
     }
 
     /// Only goes to our own window, and doesn't move the pointer.

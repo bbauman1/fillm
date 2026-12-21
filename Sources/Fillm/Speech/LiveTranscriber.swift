@@ -105,7 +105,7 @@ final class LiveTranscriber: Sendable {
 
     /// `missing` is what to say if macOS doesn't have it.
     private func apple(_ missing: String) async throws -> any TranscriberBackend {
-        let backend = appleBackend(for: SpeechLanguage.wanted)
+        let backend = AnalyzerBackend(locale: SpeechLanguage.wanted)
         do { try await backend.prepare() } catch is AppleModelMissing { throw RecorderError.writer(missing) }
         return backend
     }
@@ -181,8 +181,7 @@ final class LiveTranscriber: Sendable {
             return ([], now.microphoneIsOff ? "the microphone was turned off for Fillm" : "no sound came from the microphone")
         }
         guard await waitUntilReady(timeout: 4, onWait: onWait) else {
-            return ([], now.speech == .notDetermined && !waited ? "macOS was still asking whether Fillm may recognize speech"
-                : "the speech model was still downloading")
+            return ([], "the speech model was still downloading")
         }
         // If the model only just loads, everything is still to do.
         guard let speech = await within(75 + length / 4, { await self.finish() }) else { return ([], "turning speech into text took too long") }

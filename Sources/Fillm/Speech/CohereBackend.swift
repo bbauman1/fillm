@@ -147,7 +147,7 @@ final class CohereBackend: TranscriberBackend {
 
     /// With Apple's model, if it's there already.
     private func appleLines(_ piece: Piece, _ locale: Locale) async throws -> [SpeechSegment] {
-        let backend = appleBackend(for: locale)
+        let backend = AnalyzerBackend(locale: locale)
         try await backend.prepare()
         if let buffer = SpeechSound(samples: piece.samples, at: piece.start).buffer { backend.append(buffer, at: piece.start) }
         return await backend.finish()

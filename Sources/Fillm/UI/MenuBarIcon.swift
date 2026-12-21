@@ -31,7 +31,7 @@ enum MenuBarIcon {
     @MainActor
     static func check(writingTo folder: URL) async throws {
         // Only possible once Screen Recording is on. Never asks for it.
-        guard #available(macOS 15.2, *), CGPreflightScreenCaptureAccess() else { return }
+        guard CGPreflightScreenCaptureAccess() else { return }
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         for (name, icon) in [("idle", idle), ("recording", recording)] {
             item.button?.image = icon

@@ -3,7 +3,6 @@ import AVFoundation
 import Carbon
 import Observation
 import ServiceManagement
-import Speech
 import SwiftUI
 
 /// What the settings window shows. Every change is saved at once.
@@ -317,7 +316,6 @@ struct SettingsPaneView: View {
         Section("Permissions") {
             permission("Microphone", permissions.microphone == .authorized, .microphone)
             permission("Screen Recording", permissions.screen, .screen)
-            if #unavailable(macOS 26) { permission("Speech Recognition", permissions.speech == .authorized, .speech) }
             permission("Paste for you", permissions.accessibility, .accessibility)
         }
     }

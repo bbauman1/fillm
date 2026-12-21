@@ -21,10 +21,6 @@ final class SpeechModel {
     func load() {
         guard task == nil else { return }
         let locale = SpeechLanguage.wanted
-        guard #available(macOS 26.0, *) else {
-            state = SFBackend.onDeviceRecognizer(for: locale) == nil ? .unavailable(SFBackend.notOnDevice(locale).explanation) : .ready
-            return
-        }
         task = Task {
             do {
                 _ = try await AnalyzerBackend.Module(for: locale)

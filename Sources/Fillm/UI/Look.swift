@@ -9,44 +9,16 @@ enum Look {
 }
 
 extension View {
-    /// Liquid Glass on macOS 26 and later, frosted before. A bit of the window color behind
-    /// it keeps text readable on anything.
-    @ViewBuilder func pane(_ radius: CGFloat) -> some View {
+    /// Liquid Glass. A bit of the window color behind it keeps text readable on anything.
+    func pane(_ radius: CGFloat) -> some View {
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
-        if #available(macOS 26.0, *), !Frosted.forced {
-            background(Color(nsColor: .windowBackgroundColor).opacity(0.4), in: shape).glassEffect(.regular, in: shape)
-        } else {
-            background(Frosted().clipShape(shape))
-                .overlay(shape.strokeBorder(.primary.opacity(0.12), lineWidth: 0.5))
-                .compositingGroup().shadow(color: .black.opacity(0.22), radius: 8, y: 3)
-        }
-    }
-}
-
-extension View {
-    /// Glass buttons on macOS 26 and later, the regular ones before.
-    @ViewBuilder func look(prominent: Bool) -> some View {
-        if #available(macOS 26.0, *), !Frosted.forced {
-            if prominent { buttonStyle(.glass).buttonBorderShape(.capsule).tint(Look.red) } else { buttonStyle(.glass).buttonBorderShape(.capsule).tint(nil) }
-        } else {
-            if prominent { buttonStyle(.borderedProminent) } else { buttonStyle(.bordered).tint(nil) }
-        }
-    }
-}
-
-struct Frosted: NSViewRepresentable {
-    /// To see the look of macOS 15 on a newer one: `-frosted YES`
-    static let forced = UserDefaults.standard.bool(forKey: "frosted")
-
-    func makeNSView(context: Context) -> NSVisualEffectView {
-        let v = NSVisualEffectView()
-        v.material = .popover
-        v.state = .active
-        v.blendingMode = .behindWindow
-        return v
+        return background(Color(nsColor: .windowBackgroundColor).opacity(0.4), in: shape).glassEffect(.regular, in: shape)
     }
 
-    func updateNSView(_ view: NSVisualEffectView, context: Context) {}
+    /// Glass buttons.
+    func look(prominent: Bool) -> some View {
+        buttonStyle(.glass).buttonBorderShape(.capsule).tint(prominent ? Look.red : nil)
+    }
 }
 
 /// A shortcut inside a button: quieter than its label.

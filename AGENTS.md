@@ -4,7 +4,7 @@ Fillm is a native macOS menu bar app (Swift, SwiftPM, no Xcode project). It reco
 
 ## Build and run
 
-- macOS 15+ on Apple silicon, Xcode 26+ command line tools. It only builds on a Mac.
+- macOS 26+ on Apple silicon, Xcode 26+ command line tools. It only builds on a Mac.
 - `./scripts/build-app.sh` builds `build/Fillm.app` and installs it to /Applications. `INSTALL=0` only builds. Don't run it while a recording is in progress.
 - `swift build` alone is fine for checking that the code compiles.
 - Release builds refuse to make a DMG if `/Users/` or the user's name appears in the app, so never hardcode a home folder path.
@@ -39,7 +39,7 @@ Run the ones that touch what you changed. Some briefly show the recording bar on
 ## Conventions
 
 - Everything stays on the Mac. No network calls except the speech model download, and no analytics, accounts or update checks. Don't add any without the maintainer agreeing.
-- Swift 6 language mode with strict concurrency, AppKit with SwiftUI for windows. Liquid Glass on macOS 26+, with a frosted fallback on macOS 15.
+- Swift 6 language mode with strict concurrency, AppKit with SwiftUI for windows. The windows use Liquid Glass.
 - The build has no warnings. Keep it that way.
 - Concurrency: UI types are `@MainActor`, and models that views read are `@Observable`. State shared between threads sits in a `Mutex`. Work that must stay off the main thread is `@concurrent`, as a plain `async` function runs on its caller's actor here. Don't reach for `@unchecked Sendable` or `nonisolated(unsafe)` without a comment that says why it's safe.
 - Keep dependencies few and pinned to exact versions.
