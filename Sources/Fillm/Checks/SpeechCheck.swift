@@ -33,14 +33,14 @@ enum SpeechCheck {
     }
 
     /// Hands over a file as fast as you'd say it.
-    static func play(_ file: AVAudioFile, into transcriber: LiveTranscriber, clock: @escaping () -> TimeInterval) {
+    static func play(_ file: AVAudioFile, into transcriber: LiveTranscriber, clock: @escaping @Sendable () -> TimeInterval) {
         let began = clock(), rate = file.processingFormat.sampleRate
         Task.detached {
             while file.framePosition < file.length, let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 1024) {
                 let time = began + Double(file.framePosition) / rate
-                try file.read(into: buffer, frameCount: 1024)
+                guard (try? file.read(into: buffer, frameCount: 1024)) != nil else { return }
                 transcriber.append(buffer, at: time)
-                if time > clock() { try await Task.sleep(for: .seconds(time - clock())) }
+                if time > clock() { try? await Task.sleep(for: .seconds(time - clock())) }
             }
         }
     }
@@ -69,7 +69,7 @@ enum SpeechCheck {
         // As if Retry was clicked a few times: `-retries 3`
         Task {
             for _ in 0..<UserDefaults.standard.integer(forKey: "retries") {
-                try await Task.sleep(for: .milliseconds(1500))
+                try? await Task.sleep(for: .milliseconds(1500))
                 CohereModel.shared.download()
             }
         }

@@ -1,20 +1,6 @@
 import AppKit
 import QuartzCore
 
-/// Something that happened on screen, for the agent-readable timeline.
-/// Positions are normalized to 0...1 with the origin at the top-left of the frame.
-struct TimelineEvent {
-    enum Kind {
-        /// The event's `time` is when the stroke started; `end` is when it was finished.
-        case mark(number: Int, bounds: CGRect, end: TimeInterval)
-        /// `count` is more than 1 for a burst of clicks in one spot.
-        case click(CGPoint, count: Int = 1)
-        case clearInk
-    }
-    let time: TimeInterval
-    let kind: Kind
-}
-
 final class OverlayPanel: NSPanel {
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
@@ -22,6 +8,7 @@ final class OverlayPanel: NSPanel {
 
 /// A transparent full-screen window above everything. It is included in the
 /// recording, so the cursor ring, click pulses and ink end up in the video.
+@MainActor
 final class OverlayController {
     let screen: NSScreen
     let panel: OverlayPanel
@@ -89,9 +76,7 @@ final class OverlayController {
     func show() {
         view.fadeAfter = Settings.shared.inkFadeSeconds
         if !Settings.shared.isInvisible { panel.orderFrontRegardless() }
-        let t = Timer(timeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in self?.tick() }
-        RunLoop.main.add(t, forMode: .common)
-        timer = t
+        timer = .onMain(every: 1.0 / 60.0) { [weak self] in self?.tick() }
     }
 
     func close() {
@@ -254,7 +239,7 @@ final class OverlayView: NSView {
         group.duration = 0.6
         group.timingFunction = CAMediaTimingFunction(name: .easeOut)
         ring.add(group, forKey: "ripple")
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.65) { ring.removeFromSuperlayer() }
+        after(0.65) { ring.removeFromSuperlayer() }
     }
 
     // MARK: Ink
@@ -322,8 +307,8 @@ final class OverlayView: NSView {
         onStrokeFinished?(markCount, currentBounds)
 
         if fadeAfter > 0 {
-            DispatchQueue.main.asyncAfter(deadline: .now() + fadeAfter) { [weak group] in
-                if let group { self.fadeOut(group, duration: 0.6) }
+            after(fadeAfter) { [weak self, weak group] in
+                if let group { self?.fadeOut(group, duration: 0.6) }
             }
         }
     }

@@ -1,6 +1,6 @@
 import Foundation
 
-enum QualityPreset: String, CaseIterable {
+enum QualityPreset: String, CaseIterable, Sendable {
     case compact, balanced, sharp
 
     var title: String {
@@ -39,7 +39,9 @@ enum QualityPreset: String, CaseIterable {
     }
 }
 
-final class Settings {
+/// What's chosen in Settings, and what the app remembers. Read and written from any thread,
+/// which `UserDefaults` allows, though it isn't marked that way.
+final class Settings: @unchecked Sendable {
     static let shared = Settings()
     private let d = UserDefaults.standard
 

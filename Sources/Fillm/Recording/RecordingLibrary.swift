@@ -2,8 +2,9 @@ import AppKit
 import Quartz
 
 /// The recordings that are still in the app's folder.
+@MainActor
 enum RecordingLibrary {
-    struct Item {
+    struct Item: Sendable {
         let folder: URL
         let recordedAt: Date
         let duration: TimeInterval
@@ -61,13 +62,15 @@ enum RecordingLibrary {
     private static func short(_ text: String) -> String { text.count > 36 ? text.prefix(36).trimmingCharacters(in: .whitespaces) + "…" : text }
 
     /// Makes the files to share again from the video and its events.
-    static func open(_ item: Item) async throws -> Recording {
+    @concurrent
+    nonisolated static func open(_ item: Item) async throws -> Recording {
         let (transcript, motions) = try EventLog.read(from: item.folder.appendingPathComponent("\(item.stem)-events.json")).restored()
         return await Output.make(transcript, motions: motions, video: item.video, folder: item.folder, stem: item.stem)
     }
 }
 
 /// Shows a video in Quick Look.
+@MainActor
 final class VideoPreview: NSObject, QLPreviewPanelDataSource {
     static let shared = VideoPreview()
     private var url: URL?
@@ -82,5 +85,5 @@ final class VideoPreview: NSObject, QLPreviewPanelDataSource {
     }
 
     func numberOfPreviewItems(in panel: QLPreviewPanel!) -> Int { url == nil ? 0 : 1 }
-    func previewPanel(_ panel: QLPreviewPanel!, previewItemAt index: Int) -> QLPreviewItem! { url as NSURL? }
+    func previewPanel(_ panel: QLPreviewPanel!, previewItemAt index: Int) -> (any QLPreviewItem)! { url as NSURL? }
 }

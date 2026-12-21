@@ -1,4 +1,6 @@
 import AppKit
+import AVFoundation
+import os
 
 /// Checks setup without showing a window or asking macOS for anything.
 /// `open -g -n -W build/Fillm.app --args --setup-check <folder>`
@@ -37,7 +39,7 @@ enum SetupCheck {
 
         for (name, step, state) in [("welcome", SetupStep.welcome, CohereModel.State.downloading(0.08, left: 100)), ("privacy", .privacy, .downloading(0.42, left: 55)),
                                     ("permissions", .permissions, .downloading(0.61, left: 40)), ("record", .record, .ready), ("done", .record, .ready)] {
-            CohereModel.shared.state = state
+            CohereModel.shared.pretend(state)
             let model = SetupModel(step: step, live: false)
             model.permissions = new
             if name == "done" { (model.guide, model.isCopied) = (.done, true) }
@@ -59,14 +61,15 @@ enum SetupCheck {
     static func download(into folder: URL) async throws {
         CohereFiles.folder = folder
         let log = folder.deletingLastPathComponent().appendingPathComponent("download-check.txt")
-        func note(_ s: String) {
+        let note: @Sendable (String) -> Void = { s in
             let old = (try? String(contentsOf: log, encoding: .utf8)) ?? ""
             try? (old + s + "\n").write(to: log, atomically: true, encoding: .utf8)
         }
         note("starts with \(CohereFiles.have) of \(CohereFiles.total) bytes")
-        var first = true
+        let isFirst = OSAllocatedUnfairLock(initialState: true)
         try await CohereFiles.download { have in
-            if first { note("first progress: \(have)"); first = false }
+            let first = isFirst.withLock { first in defer { first = false }; return first }
+            if first { note("first progress: \(have)") }
         }
         note("done, every checksum right, missing: \(CohereFiles.missing.count)")
     }

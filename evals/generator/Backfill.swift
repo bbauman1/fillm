@@ -36,7 +36,7 @@ func backfill(_ folder: URL) async throws {
     }
     for i in speech.indices.dropLast() { speech[i].end = speech[i + 1].start }
 
-    let cursor = findCursor(asset, track, duration, size)
+    let cursor = await findCursor(in: video, duration, size)
     let formatter = DateFormatter()
     formatter.dateFormat = "yyyy-MM-dd-HHmmss"
     let transcript = Transcript(duration: duration, size: size, fps: 10, recordedAt: formatter.date(from: String(stem.dropFirst(9)))!,
@@ -47,15 +47,24 @@ func backfill(_ folder: URL) async throws {
 }
 
 /// Matches a circle the size of the ring against yellow pixels, in every frame.
-private func findCursor(_ asset: AVAsset, _ track: AVAssetTrack, _ duration: Double, _ size: CGSize) -> [(TimeInterval, CGPoint)] {
-    let lock = NSLock(), workers = 6
-    var found: [(TimeInterval, CGPoint)] = []
+@concurrent
+private func findCursor(in video: URL, _ duration: Double, _ size: CGSize) async -> [(TimeInterval, CGPoint)] {
+    let workers = 6
     let circle = (0..<36).map { i -> (Int, Int) in
         let a = Double(i) * .pi / 18
         return (Int((cos(a) * 18).rounded()), Int((sin(a) * 18).rounded()))
     }
-    DispatchQueue.concurrentPerform(iterations: workers) { w in
-        guard let reader = try? AVAssetReader(asset: asset) else { return }
+    return await withTaskGroup(of: [(TimeInterval, CGPoint)].self) { group in
+        for w in 0..<workers { group.addTask { await findCursor(in: video, part: w, of: workers, duration, size, circle) } }
+        return await group.reduce(into: []) { $0 += $1 }
+    }.sorted { $0.0 < $1.0 }
+}
+
+private func findCursor(in video: URL, part w: Int, of workers: Int, _ duration: Double, _ size: CGSize, _ circle: [(Int, Int)]) async -> [(TimeInterval, CGPoint)] {
+    let asset = AVURLAsset(url: video)
+    var found: [(TimeInterval, CGPoint)] = []
+    do {
+        guard let track = try? await asset.loadTracks(withMediaType: .video).first, let reader = try? AVAssetReader(asset: asset) else { return [] }
         let step = duration / Double(workers)
         reader.timeRange = CMTimeRange(start: CMTime(seconds: Double(w) * step, preferredTimescale: 600),
                                        duration: CMTime(seconds: step, preferredTimescale: 600))
@@ -84,8 +93,8 @@ private func findCursor(_ asset: AVAsset, _ track: AVAssetTrack, _ duration: Dou
             }
             guard let best = votes.indices.max(by: { votes[$0] < votes[$1] }), votes[best] >= 60 else { continue }
             let p = CGPoint(x: Double(best % gw * 3 + 1) / size.width, y: Double(best / gw * 3 + 1) / size.height)
-            lock.withLock { found.append((sample.presentationTimeStamp.seconds, p)) }
+            found.append((sample.presentationTimeStamp.seconds, p))
         }
     }
-    return found.sorted { $0.0 < $1.0 }
+    return found
 }

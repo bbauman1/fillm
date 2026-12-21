@@ -1,4 +1,5 @@
 import AppKit
+import os
 import ScreenCaptureKit
 import SwiftUI
 
@@ -10,7 +11,7 @@ enum WindowCheck {
     static func run(in folder: URL, delegate: AppDelegate) async throws {
         let screen = NSScreen.main ?? NSScreen.screens[0]
         let screenFrame = screen.frame
-        guard let displayID = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID else { return }
+        guard let displayID = screen.displayID else { return }
         var report: [String] = []
         func note(_ what: String, _ ok: Bool) { report.append("\(ok ? "ok  " : "FAIL") \(what)") }
         let now = Date()
@@ -171,28 +172,24 @@ enum WindowCheck {
             let corner = NSPoint(x: screen.frame.midX, y: screen.visibleFrame.maxY - 40)
             let rect = NSRect(x: corner.x - 40, y: corner.y - 330, width: 420, height: 360)
             let back = CGWindowID(backdrop.windowNumber), url = folder.appendingPathComponent("final-menu-\(mode).png")
-            let outcome = Outcome()
+            let outcome = OSAllocatedUnfairLock(initialState: false)
             // An open menu blocks the main queue, so this can't be a task on the main actor.
-            let start = Timer(timeInterval: 0.5, repeats: false) { _ in
+            Timer.onMain(every: 0.5, repeats: false) {
                 let pid = ProcessInfo.processInfo.processIdentifier
                 let list = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]] ?? []
                 guard let id = list.first(where: { $0[kCGWindowOwnerPID as String] as? Int32 == pid && ($0[kCGWindowLayer as String] as? Int ?? 0) > 3 })?[kCGWindowNumber as String] as? UInt32 else { return }
                 Task.detached {
-                    do { try await picture([back, id], rect, frame: screenFrame, id: displayID, url); outcome.ok = true } catch {}
+                    do { try await picture([back, id], rect, frame: screenFrame, id: displayID, url); outcome.withLock { $0 = true } } catch {}
                 }
             }
-            let end = Timer(timeInterval: 1.3, repeats: false) { _ in menu.cancelTracking() }
-            RunLoop.main.add(start, forMode: .common)
-            RunLoop.main.add(end, forMode: .common)
+            let end = Timer.onMain(every: 1.3, repeats: false) { menu.cancelTracking() }
             menu.popUp(positioning: nil, at: corner, in: nil)
             end.invalidate()
             try await Task.sleep(for: .milliseconds(300))
-            note("\(mode): menu opens", outcome.ok)
+            note("\(mode): menu opens", outcome.withLock { $0 })
         }
         try report.joined(separator: "\n").appending("\n").write(to: folder.appendingPathComponent("window-check\(suffix).txt"), atomically: true, encoding: .utf8)
     }
-
-    private final class Outcome: @unchecked Sendable { var ok = false }
 
     /// Only goes to our own window, and doesn't move the pointer.
     private static func click(_ window: NSWindow, _ p: NSPoint) {
