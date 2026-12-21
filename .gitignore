@@ -1,0 +1,9 @@
+.build/
+build/
+.swiftpm/
+*.xcodeproj
+.DS_Store
+evals/recordings/
+evals/.venv/
+evals/out/
+evals/results/

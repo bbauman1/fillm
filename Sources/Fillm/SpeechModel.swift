@@ -1,0 +1,36 @@
+import Foundation
+import Speech
+
+/// Whether macOS has Apple's speech model, the backup for Cohere's. Fillm never downloads it.
+@MainActor
+final class SpeechModel: ObservableObject {
+    enum State: Equatable {
+        case checking, ready
+        /// Why speech can't be recognized with it on this Mac.
+        case unavailable(String)
+    }
+
+    static let shared = SpeechModel()
+    @Published var state = State.checking
+    private var task: Task<Void, Never>?
+
+    func load() {
+        guard task == nil else { return }
+        let locale = SpeechLanguage.wanted
+        guard #available(macOS 26.0, *) else {
+            state = SFBackend.onDeviceRecognizer(for: locale) == nil ? .unavailable(SFBackend.notOnDevice(locale).explanation) : .ready
+            return
+        }
+        task = Task {
+            do {
+                _ = try await AnalyzerBackend.Module(for: locale)
+                state = .ready
+            } catch let error as SpeechLanguage.NotSupported {
+                state = .unavailable(error.explanation)
+            } catch {
+                state = .unavailable("Apple's speech model for \(SpeechLanguage.name(of: locale)) isn't on this Mac, and Fillm doesn't download it. Your recordings will include pictures and marks, but no transcript.")
+            }
+            task = nil
+        }
+    }
+}
