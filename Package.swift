@@ -3,7 +3,7 @@ import PackageDescription
 
 let package = Package(
     name: "Fillm",
-    platforms: [.macOS(.v15)],
+    platforms: [.macOS(.v26)],
     dependencies: [
         // Only its Cohere speech recognition. Without the traits, its text-to-speech and speaker parts stay out.
         .package(url: "https://github.com/FluidInference/FluidAudio.git", exact: "0.18.7", traits: []),

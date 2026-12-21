@@ -37,7 +37,7 @@ enum SetupPictures {
         ]
         for (mode, name) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
             NSApp.appearance = NSAppearance(named: name)
-            let suffix = mode + (Frosted.forced ? "-macos15" : "")
+            let suffix = mode
             func shoot(_ window: ClosableWindow, _ name: String) async throws {
                 window.looksActive = true
                 // Behind everything, so that it isn't in the way. The picture is of the window alone.

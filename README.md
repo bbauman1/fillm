@@ -6,7 +6,7 @@ Everything happens on your Mac. Nothing is uploaded, and there's no account.
 
 https://github.com/user-attachments/assets/ffea1619-fdee-4048-9ae7-0ce57fd792a0
 
-**[Download Fillm](https://github.com/bbauman1/fillm/releases/latest/download/Fillm.dmg)** (Apple silicon, macOS 15 or later)
+**[Download Fillm](https://github.com/bbauman1/fillm/releases/latest/download/Fillm.dmg)** (Apple silicon, macOS 26 or later)
 
 ## Using it
 
@@ -56,11 +56,9 @@ Everything is recorded, transcribed and packed on your Mac. Fillm downloads its 
 - Speech is only ever recognized on the Mac. Cohere's model detects 14 languages: Arabic, Chinese, Dutch, English, French, German, Greek, Italian, Japanese, Korean, Polish, Portuguese, Spanish and Vietnamese. It works on each phrase while you record. You can record while it's still downloading: what you say is kept, and after you stop the bar shows how far the download is, with Send Without Words and Cancel. Then it's transcribed and pasted, if you're still in the same app. If Cohere's model fails or was removed, and for other languages your Mac is set to, Apple's takes over if it's there. Otherwise you're told so and get a recording without a transcript. It never uses Apple's servers instead.
 - What's copied isn't offered to your other devices by Universal Clipboard.
 
-The windows use Liquid Glass on macOS 26 and later, and a frosted background on macOS 15 (`-frosted YES` shows it on a newer Mac).
-
 ## Build from source
 
-Requires macOS 15+ on Apple silicon and Xcode 26+ command line tools. Transcription uses Cohere's model through [FluidAudio](https://github.com/FluidInference/FluidAudio), with SpeechAnalyzer on macOS 26 and SFSpeechRecognizer on macOS 15 as the backup.
+Requires macOS 26+ on Apple silicon and Xcode 26+ command line tools. Transcription uses Cohere's model through [FluidAudio](https://github.com/FluidInference/FluidAudio), with Apple's SpeechAnalyzer as the backup.
 
 ```sh
 ./scripts/build-app.sh        # builds, signs and installs to /Applications (not while a recording is running)
@@ -69,7 +67,7 @@ open /Applications/Fillm.app
 
 `build-app.sh` signs with your Apple Development identity if you have one, so macOS keeps the Screen Recording permission across rebuilds. Otherwise it signs ad hoc, and macOS may ask again after each build.
 
-On first use macOS asks for Screen Recording, Microphone and (on macOS 15) Speech Recognition permission. If Spotify or Music is open when you record, it also asks to let Fillm control it; if you say no, the speakers are still muted.
+On first use macOS asks for Screen Recording and Microphone permission. If Spotify or Music is open when you record, it also asks to let Fillm control it; if you say no, the speakers are still muted.
 
 `DRAFT=1 ./scripts/release.sh` makes a DMG that runs on your own Mac. A signed and notarized DMG for other Macs needs your own Apple Developer ID; the top of `scripts/release.sh` says how to set it up.
 

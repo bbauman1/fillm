@@ -2,7 +2,6 @@ import AppKit
 import AVFoundation
 import Carbon
 import ScreenCaptureKit
-import Speech
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
@@ -361,7 +360,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func explain(_ problem: String, voiceNote: Bool = false) {
         let permissions = Permissions.now
-        let off: Permissions.Kind? = permissions.microphone != .authorized ? .microphone : permissions.speech != .authorized ? .speech : nil
+        let off: Permissions.Kind? = permissions.microphone != .authorized ? .microphone : nil
         let alert = NSAlert()
         alert.messageText = voiceNote ? "Your voice wasn't made into text" : "Your voice isn't in this recording"
         alert.informativeText = Self.sentence(problem) + (voiceNote ? "" : "\n\nYour agent still gets the pictures, drawings and clicks, and a note that your voice is missing.")
