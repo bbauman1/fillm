@@ -179,7 +179,7 @@ struct BarView: View {
     @ViewBuilder private var drawing: some View {
         Button(action: model.onDraw) { label("pencil.tip", model.drawing ? "Drawing" : "Draw", model.drawingStays ? "esc" : shortcuts.drawKeys) }
             .buttonStyle(BarButton(on: model.drawing))
-            .help(model.drawingStays ? "Clicks draw. Press esc to stop drawing" : "\(shortcuts.howToDraw.capitalizedFirst) to draw")
+            .help(model.drawingStays ? "Clicks draw. Hold ⇧ for a rectangle. Press esc to stop drawing" : "\(shortcuts.howToDraw.capitalizedFirst) to draw. \(shortcuts.howToDrawRectangle)")
         if model.showsClear {
             Button(action: model.onClear) { label("eraser", "Clear", shortcuts.label(.clear)) }.buttonStyle(BarButton()).help("Clear what you drew")
         }

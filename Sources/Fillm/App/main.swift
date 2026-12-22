@@ -20,6 +20,7 @@ let checks: [String: @MainActor (URL) async throws -> Void] = [
     "--transcribe-check": { try await SpeechCheck.transcribe(writingTo: $0) },
     "--check-recording": { try await SpeechCheck.recording(writingTo: $0) },
     "--note-check": { try await NoteCheck.run(writingTo: $0, delegate: delegate) },
+    "--draw-check": { try DrawCheck.run(writingTo: $0) },
     "--shortcut-check": { try ShortcutCheck.run(writingTo: $0) },
     "--microphone-check": { try await NoteCheck.microphone(writingTo: $0) },
     "--model-check": { try await SpeechCheck.model(writingTo: $0) },

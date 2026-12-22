@@ -25,9 +25,10 @@ struct DrawKey {
     private var keysSeen: UInt32 = 0
 
     /// `keys` is how many key presses there have been so far, of any key but modifiers.
-    mutating func update(control: Bool, otherModifiers: Bool, keys: UInt32, mouseDown: Bool, now: TimeInterval) {
+    /// Shift can go along with Control, to draw a rectangle, but not with a tap.
+    mutating func update(control: Bool, otherModifiers: Bool, shift: Bool = false, keys: UInt32, mouseDown: Bool, now: TimeInterval) {
         isDoubleTap = false
-        let disturbed = otherModifiers || mouseDown || keys != keysSeen
+        let disturbed = otherModifiers || shift || mouseDown || keys != keysSeen
         keysSeen = keys
         if disturbed {
             firstTap = nil

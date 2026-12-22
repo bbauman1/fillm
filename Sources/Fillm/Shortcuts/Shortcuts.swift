@@ -252,6 +252,12 @@ final class Shortcuts {
         }
     }
 
+    /// Like "Hold ⌃⇧ and drag to draw a rectangle".
+    var howToDrawRectangle: String {
+        let s = Settings.shared
+        return s.holdToDraw ? "Hold \(s.drawKey.symbol)\(s.drawKey == .function ? " " : "")⇧ and drag to draw a rectangle" : "Hold ⇧ while you drag to draw a rectangle"
+    }
+
     /// The short form, inside the Draw button.
     var drawKeys: String? {
         let s = Settings.shared
@@ -270,6 +276,6 @@ enum DrawModifier: String, CaseIterable, Sendable {
     var title: String { self == .function ? "fn" : rawValue.capitalized }
     var symbol: String { self == .control ? "⌃" : self == .option ? "⌥" : "fn" }
     var flag: NSEvent.ModifierFlags { self == .control ? .control : self == .option ? .option : .function }
-    /// Pressed along with it, these make it a shortcut. Arrow keys also count as fn, so that's never one of them.
-    var others: NSEvent.ModifierFlags { NSEvent.ModifierFlags([.control, .option, .command, .shift]).subtracting(flag) }
+    /// Pressed along with it, these make it a shortcut. Shift doesn't, as that draws a rectangle. Arrow keys also count as fn, so that's never one of them.
+    var others: NSEvent.ModifierFlags { NSEvent.ModifierFlags([.control, .option, .command]).subtracting(flag) }
 }

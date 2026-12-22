@@ -56,6 +56,12 @@ final class Settings: @unchecked Sendable {
         set { d.set(newValue, forKey: "inkFade") }
     }
 
+    /// If true, a rough rectangle, circle, arrow or line becomes a clean one.
+    var cleanShapes: Bool {
+        get { d.object(forKey: "cleanShapes") == nil ? true : d.bool(forKey: "cleanShapes") }
+        set { d.set(newValue, forKey: "cleanShapes") }
+    }
+
     /// Whether holding `drawKey` draws while recording, and whether tapping it twice does until it's tapped twice again.
     var holdToDraw: Bool {
         get { d.object(forKey: "holdToDraw") == nil ? true : d.bool(forKey: "holdToDraw") }

@@ -16,6 +16,7 @@ There are no unit tests. Each `scripts/*-check.sh` runs a copy of the app with i
 - `setup-check.sh`: setup pages, drawn to `build/setup-check`
 - `permission-check.sh`: behaviour with permissions off or taken away
 - `shortcut-check.sh`: shortcuts, with made-up key events
+- `draw-check.sh`: rough shapes and rectangles, drawn to `build/draw-check.png`
 - `reopen-check.sh`: setup coming back after a quit
 - `waiting-check.sh`: recording while the speech model downloads (needs the model on the Mac)
 
@@ -25,7 +26,7 @@ Run the ones that touch what you changed. Some briefly show the recording bar on
 
 - `Sources/Fillm/`: the app, in one folder for each part.
   - `App/`: the entry points `main.swift` and `AppDelegate.swift`, `Settings.swift`, `Permissions.swift`, `ScreenAccess.swift`, and `Timing.swift` (timers and waits on the main actor)
-  - `Recording/`: `Recorder.swift` (an actor on the queue that ScreenCaptureKit delivers to), `RecordingSession.swift`, `Microphone.swift` and `VoiceNote.swift` (voice notes), `Overlay.swift` (ink and cursor ring), `CaptureFilter.swift`, `AudioSilencer.swift`, `EventLog.swift`, `RecordingLibrary.swift`
+  - `Recording/`: `Recorder.swift` (an actor on the queue that ScreenCaptureKit delivers to), `RecordingSession.swift`, `Microphone.swift` and `VoiceNote.swift` (voice notes), `Overlay.swift` (ink and cursor ring), `CleanShape.swift` (what a rough stroke was meant to be), `CaptureFilter.swift`, `AudioSilencer.swift`, `EventLog.swift`, `RecordingLibrary.swift`
   - `Output/`: `Output.swift`, `Transcript.swift`, `Keyframes.swift`, `Compact.swift`, `Motion.swift`, `MotionStrip.swift`, `Storyboard.swift`, `PasteStyle.swift`, `AutoPaste.swift`
   - `Speech/`: `LiveTranscriber.swift`, `CohereBackend.swift`, `AppleBackends.swift`, `CohereModel.swift` and `CohereFiles.swift` (pinned model download with checksums), `SpeechCutter.swift`, `SpeechSound.swift`, `SpeechModel.swift`, `SpeechLanguage.swift`, `SpeechStatus.swift`
   - `UI/`: `RecordingBar.swift` (recording bar and result pill), `SetupModel.swift`, `SetupWindow.swift`, `SetupView.swift`, `SettingsWindow.swift`, `ShortcutField.swift`, `MenuBarIcon.swift`, `Look.swift`

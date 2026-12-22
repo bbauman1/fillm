@@ -14,6 +14,7 @@ final class SettingsModel {
         var includeVideo = Settings.shared.includeVideo
         var fullSize = Settings.shared.fullSizePictures
         var fade = Settings.shared.inkFadeSeconds
+        var cleanShapes = Settings.shared.cleanShapes
         var quality = Settings.shared.quality
         var silence = Settings.shared.silenceAudio
         var holdToDraw = Settings.shared.holdToDraw
@@ -38,6 +39,7 @@ final class SettingsModel {
         if new.includeVideo != old.includeVideo { s.includeVideo = new.includeVideo }
         if new.fullSize != old.fullSize { s.fullSizePictures = new.fullSize }
         if new.fade != old.fade { s.inkFadeSeconds = new.fade }
+        if new.cleanShapes != old.cleanShapes { s.cleanShapes = new.cleanShapes }
         if new.quality != old.quality { s.quality = new.quality }
         if new.silence != old.silence { s.silenceAudio = new.silence }
         if new.holdToDraw != old.holdToDraw { s.holdToDraw = new.holdToDraw }
@@ -181,7 +183,7 @@ struct SettingsPaneView: View {
             Text("Click a shortcut and press another. One of ⌘ ⌥ ⇧ ⌃ on the right side, or fn, also works by itself.")
                 .font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
         }
-        Section("Drawing while you record") {
+        Section {
             Toggle("Draw while holding \(model.values.drawKey.title)", isOn: $model.values.holdToDraw)
             Toggle("Double-tap \(model.values.drawKey.title) to keep drawing on", isOn: $model.values.doubleTapToDraw)
             Picker("Key", selection: $model.values.drawKey) {
@@ -190,6 +192,13 @@ struct SettingsPaneView: View {
                 }
             }
             .disabled(!model.values.holdToDraw && !model.values.doubleTapToDraw)
+        } header: {
+            Text("Drawing while you record")
+        } footer: {
+            // The model is read so that this changes along with it.
+            let _ = (model.values.holdToDraw, model.values.drawKey)
+            Text("\(shortcuts.howToDrawRectangle), like a screenshot of an area.")
+                .font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
         }
         Section {} footer: {
             HStack {
@@ -212,6 +221,10 @@ struct SettingsPaneView: View {
                 Text("Fade after 3 seconds").tag(3.0)
                 Text("Fade after 6 seconds").tag(6.0)
                 Text("Stay until cleared").tag(0.0)
+            }
+            Toggle(isOn: $model.values.cleanShapes) {
+                Text("Clean up shapes")
+                Text("A rough rectangle, circle, arrow or line becomes a neat one when you let go.")
             }
             Toggle(isOn: $model.values.silence) {
                 Text("Silence other audio")

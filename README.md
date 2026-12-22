@@ -12,6 +12,8 @@ https://github.com/user-attachments/assets/ffea1619-fdee-4048-9ae7-0ce57fd792a0
 
 - **⌥⇧R** start / stop. Stopping copies a timestamped transcript and small pictures of the key moments to the clipboard. They are also pasted into the app you were in, or you can drag the files from the little pill that pops up. The recording bar turns into it when you stop. Point at it for more: copy again (⌘C), copy as text (⌘T), save (⌘S), show in Finder (⌘R), close (esc). These shortcuts only work while the pointer is on it.
 - **Hold ⌃ Control and drag** to draw. It starts at once, and the cursor ring turns red. Accidents are taken back: strokes under 12 points long, strokes made while ⌃ was held for less than 0.15 s, and ones that turned into a shortcut like ⌃C. **Double-tap ⌃**, or press **⌥⇧D**, to keep drawing on without holding it; the same again or Esc turns it off. Clicks don't reach other apps while it's on. **⌥⇧C** clears ink. Each stroke gets a numbered badge.
+- **Rough shapes become neat ones** when you let go: rectangles, circles and ovals, arrows and straight lines. An arrow's head can be a separate stroke, if you draw it right after the line. Anything else stays as you drew it. You can turn this off in Settings › Recording.
+- **Hold ⌃⇧ and drag** from corner to corner to draw a rectangle, like taking a screenshot of an area. While drawing stays on, just hold ⇧.
 - **Hold right ⌘** while you talk for a voice note. Or double-tap it to start, and tap it once to stop. It records only the microphone, never the screen, so it works without Screen Recording. Your words are pasted as plain text, without timestamps or files, and stay on the clipboard. The text is kept with your recordings; the sound isn't.
 - All of these can be changed in Settings › Shortcuts, also to one modifier by itself: right ⌘, ⌥, ⇧ or ⌃, or fn. Pressed along with another key, like in ⌘C, it does nothing. Keys by themselves need the Accessibility permission; without it, ⌥⇧V starts and stops voice notes.
 - Opening the app again (Spotlight, Raycast) also starts and stops a recording.
@@ -40,7 +42,7 @@ Recordings live in `~/Library/Caches/Fillm` and are deleted after 7 days (you ca
 
 - **Shortcuts**: every shortcut, and drawing by holding or double-tapping ⌃, each on or off, or with ⌥ or fn instead
 - **General**: open at login, and setup again (introduction, permissions and a guided first recording)
-- **Recording**: video quality (Compact: 1280px, 8 fps; Balanced, the default; Sharp: 2560px, 15 fps), drawings (fade after 3 seconds by default, after 6, or stay until cleared), and silencing other audio (pauses Spotify and Music and mutes the speakers, then restores both; on by default)
+- **Recording**: video quality (Compact: 1280px, 8 fps; Balanced, the default; Sharp: 2560px, 15 fps), drawings (fade after 3 seconds by default, after 6, or stay until cleared), cleaning up rough shapes (on by default), and silencing other audio (pauses Spotify and Music and mutes the speakers, then restores both; on by default)
 - **Speech**: whether the speech model is ready, removing it, and using Apple's model only
 - **Sharing**: paste into the app you're in when you stop (on by default; needs Accessibility permission, and skips Finder), copy as (automatic by default, always files, or always text with file paths), include the video (off by default), and full-size pictures (off by default)
 - **Privacy**: delete recordings after 1, 7 (default) or 30 days, and whether each permission is on

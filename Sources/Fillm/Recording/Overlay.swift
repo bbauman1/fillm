@@ -31,7 +31,6 @@ final class OverlayController {
     private var drawKey = DrawKey()
     private let holds = Settings.shared.holdToDraw, doubleTaps = Settings.shared.doubleTapToDraw, modifier = Settings.shared.drawKey
     private var lastButtons = 0
-    private var strokeStart: TimeInterval = 0
     private var lastSampleTime: TimeInterval = -1
 
     init(screen: NSScreen) {
@@ -55,18 +54,18 @@ final class OverlayController {
         panel.contentView = view
 
         view.onStrokeStarted = { [weak self] in
-            guard let self else { return }
-            self.strokeStart = self.clock()
+            guard let self else { return 0 }
             self.strokeToggled = self.drawToggle
+            return self.clock()
         }
         view.keepsStroke = { [weak self] in
             guard let self else { return true }
             return self.strokeToggled || self.drawKey.held >= DrawKey.shortestHold
         }
         view.onStrokeDropped = { [weak self] number in self?.onMarkDropped(number) }
-        view.onStrokeFinished = { [weak self] number, rect in
+        view.onStrokeFinished = { [weak self] number, start, rect in
             guard let self else { return }
-            self.onEvent(TimelineEvent(time: self.strokeStart,
+            self.onEvent(TimelineEvent(time: start,
                                        kind: .mark(number: number, bounds: self.normalize(rect), end: self.clock())))
         }
     }
@@ -75,6 +74,7 @@ final class OverlayController {
 
     func show() {
         view.fadeAfter = Settings.shared.inkFadeSeconds
+        view.cleansShapes = Settings.shared.cleanShapes
         if !Settings.shared.isInvisible { panel.orderFrontRegardless() }
         timer = .onMain(every: 1.0 / 60.0) { [weak self] in self?.tick() }
     }
@@ -104,7 +104,7 @@ final class OverlayController {
         // Hold Control (alone) to draw, or tap it twice, if that's on. It can also be another modifier. Polling the modifiers and the number of key presses
         // needs no permissions, and doesn't tell us which keys they were.
         let mods = NSEvent.modifierFlags
-        updateDrawKey(control: (holds || doubleTaps) && mods.contains(modifier.flag), otherModifiers: !mods.isDisjoint(with: modifier.others),
+        updateDrawKey(control: (holds || doubleTaps) && mods.contains(modifier.flag), otherModifiers: !mods.isDisjoint(with: modifier.others), shift: mods.contains(.shift),
                       keys: CGEventSource.counterForEventType(.combinedSessionState, eventType: .keyDown),
                       mouseDown: NSEvent.pressedMouseButtons != 0, now: ProcessInfo.processInfo.systemUptime)
 
@@ -128,9 +128,9 @@ final class OverlayController {
         }
     }
 
-    func updateDrawKey(control: Bool, otherModifiers: Bool, keys: UInt32, mouseDown: Bool, now: TimeInterval) {
+    func updateDrawKey(control: Bool, otherModifiers: Bool, shift: Bool = false, keys: UInt32, mouseDown: Bool, now: TimeInterval) {
         let before = drawKey, wasDrawing = isDrawing
-        drawKey.update(control: control, otherModifiers: otherModifiers, keys: keys, mouseDown: mouseDown, now: now)
+        drawKey.update(control: control, otherModifiers: otherModifiers, shift: shift, keys: keys, mouseDown: mouseDown, now: now)
         if holds, before.isDrawing, drawKey.isShortcut, !drawToggle, !strokeToggled, let pressed = drawKey.pressedAt {
             // Not what was finished a while before the shortcut: that was on purpose.
             view.dropStrokes(finishedSince: max(pressed, now - 0.5))
@@ -157,13 +157,17 @@ final class OverlayController {
 }
 
 final class OverlayView: NSView {
-    var onStrokeStarted: (() -> Void)?
-    var onStrokeFinished: ((Int, CGRect) -> Void)?
+    /// Gives the time in the recording.
+    var onStrokeStarted: (() -> TimeInterval)?
+    /// Its number, when it started, and where it is.
+    var onStrokeFinished: ((Int, TimeInterval, CGRect) -> Void)?
     /// A stroke that had finished was an accident after all.
     var onStrokeDropped: ((Int) -> Void)?
     /// Asked when a stroke ends. If not, it was an accident.
     var keepsStroke: () -> Bool = { true }
     var fadeAfter: Double = 3
+    /// Whether rough shapes become clean ones when they're finished.
+    var cleansShapes = true
     var contentsScale: CGFloat = 2
 
     static let inkColor = CGColor(red: 1.0, green: 0.16, blue: 0.32, alpha: 1)
@@ -174,12 +178,30 @@ final class OverlayView: NSView {
     private var currentPath: CGMutablePath?
     private var currentLayer: CAShapeLayer?
     private var currentGroup: CALayer?
-    private var currentStart: CGPoint = .zero
+    private var currentPoints: [CGPoint] = []
+    private var currentStart: TimeInterval = 0
+    private var currentPressed: TimeInterval = 0
+    /// Dragged from corner to corner, like a screenshot of an area.
+    private var currentIsBox = false
     private var currentLength: CGFloat = 0
     /// Strokes with a shorter path are accidents.
     private static let minLength: CGFloat = 12
+    /// The head of an arrow may be drawn this long after the rest of it.
+    private static let longestPause: TimeInterval = 1.5
+
+    private struct Stroke {
+        let number: Int
+        /// In the recording.
+        let start: TimeInterval
+        /// When the mouse button went down and up, on the clock of the events.
+        let pressed: TimeInterval, time: TimeInterval
+        /// As it was drawn. Empty if it can't be the start of an arrow.
+        let points: [CGPoint]
+        let bounds: CGRect
+        let group: CALayer
+    }
     /// The last few strokes, in order.
-    private var finished: [(number: Int, time: TimeInterval, group: CALayer)] = []
+    private var finished: [Stroke] = []
     private var currentBounds = CGRect.null
     private var markCount = 0
 
@@ -245,7 +267,7 @@ final class OverlayView: NSView {
     // MARK: Ink
 
     override func mouseDown(with event: NSEvent) {
-        onStrokeStarted?()
+        currentStart = onStrokeStarted?() ?? 0
         let p = convert(event.locationInWindow, from: nil)
         let path = CGMutablePath()
         path.move(to: p)
@@ -276,17 +298,28 @@ final class OverlayView: NSView {
         currentPath = path
         currentLayer = shape
         currentGroup = group
-        currentStart = p
+        currentPoints = [p]
+        currentPressed = event.timestamp
+        currentIsBox = event.modifierFlags.contains(.shift)
         currentLength = 0
         currentBounds = CGRect(origin: p, size: .zero)
     }
 
     override func mouseDragged(with event: NSEvent) {
-        guard let path = currentPath, let shape = currentLayer else { return }
+        guard var path = currentPath, let shape = currentLayer, let start = currentPoints.first else { return }
         let p = convert(event.locationInWindow, from: nil)
-        currentLength += hypot(p.x - path.currentPoint.x, p.y - path.currentPoint.y)
-        path.addLine(to: p)
-        currentBounds = currentBounds.union(CGRect(origin: p, size: .zero))
+        if currentIsBox {
+            currentLength = hypot(p.x - start.x, p.y - start.y)
+            currentBounds = CGRect(x: min(p.x, start.x), y: min(p.y, start.y), width: abs(p.x - start.x), height: abs(p.y - start.y))
+            path = CGMutablePath()
+            path.addRect(currentBounds)
+            currentPath = path
+        } else {
+            currentLength += hypot(p.x - path.currentPoint.x, p.y - path.currentPoint.y)
+            path.addLine(to: p)
+            currentPoints.append(p)
+            currentBounds = currentBounds.union(CGRect(origin: p, size: .zero))
+        }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         shape.path = path
@@ -294,17 +327,41 @@ final class OverlayView: NSView {
     }
 
     override func mouseUp(with event: NSEvent) {
-        guard let group = currentGroup else { return }
+        guard let group = currentGroup, let layer = currentLayer, let first = currentPoints.first else { return }
         defer {
             currentPath = nil
             currentLayer = nil
             currentGroup = nil
         }
         guard currentLength >= Self.minLength, keepsStroke() else { return fadeOut(group, duration: 0.15) }
+        var start = currentStart, bounds = currentBounds, badge = first, points = currentIsBox ? [] : currentPoints
+        if currentIsBox {
+            badge = CGPoint(x: bounds.minX, y: bounds.maxY)
+        } else if cleansShapes {
+            var shape = CleanShape(points)
+            if let (arrow, strokes) = arrowWithLastStrokes() {
+                // One mark, with the number and the start of its first stroke.
+                shape = arrow
+                start = strokes[0].start
+                bounds = strokes.reduce(bounds) { $0.union($1.bounds) }
+                points = []
+                strokes.forEach { _ in takeBackLast() }
+            }
+            if let shape {
+                replace(layer, with: shape.path)
+                // Also where it was drawn at first, as the recording shows that too.
+                bounds = bounds.union(shape.path.boundingBoxOfPath)
+                switch shape {
+                case .arrow(let from, _, _): badge = from
+                case .rectangle(let r): badge = CGPoint(x: r.minX, y: r.maxY)
+                case .line, .ellipse: break
+                }
+            }
+        }
         markCount += 1
-        addBadge(number: markCount, near: currentStart, to: group)
-        finished = finished.suffix(4) + [(markCount, event.timestamp, group)]
-        onStrokeFinished?(markCount, currentBounds)
+        addBadge(number: markCount, near: badge, to: group)
+        finished = finished.suffix(4) + [Stroke(number: markCount, start: start, pressed: currentPressed, time: event.timestamp, points: points, bounds: bounds, group: group)]
+        onStrokeFinished?(markCount, start, bounds)
 
         if fadeAfter > 0 {
             after(fadeAfter) { [weak self, weak group] in
@@ -313,19 +370,47 @@ final class OverlayView: NSView {
         }
     }
 
+    /// The arrow that this stroke completes, together with the one or two before it.
+    private func arrowWithLastStrokes() -> (CleanShape, [Stroke])? {
+        var strokes: [Stroke] = [], next = currentPressed
+        for last in finished.suffix(2).reversed() {
+            // Not one that was cleared or has faded.
+            guard !last.points.isEmpty, last.group.superlayer != nil, next - last.time <= Self.longestPause else { return nil }
+            strokes.insert(last, at: 0)
+            // Pauses only count between strokes.
+            next = last.pressed
+            if let arrow = CleanShape(shaft: strokes[0].points, head: strokes.dropFirst().map(\.points) + [currentPoints]) { return (arrow, strokes) }
+        }
+        return nil
+    }
+
+    private func replace(_ layer: CAShapeLayer, with path: CGPath) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer.path = path
+        CATransaction.commit()
+        // Over before the mark's picture is taken, 0.2 s after the stroke.
+        let fade = CATransition()
+        fade.type = .fade
+        fade.duration = 0.1
+        layer.add(fade, forKey: kCATransition)
+    }
+
     /// Takes back the stroke being drawn, and those that have just ended.
     func dropStrokes(finishedSince time: TimeInterval) {
         if let currentGroup { fadeOut(currentGroup, duration: 0.15) }
         currentPath = nil
         currentLayer = nil
         currentGroup = nil
-        while let last = finished.last, last.time >= time {
-            finished.removeLast()
-            fadeOut(last.group, duration: 0.15)
-            // The next mark gets this number.
-            markCount = last.number - 1
-            onStrokeDropped?(last.number)
-        }
+        while let last = finished.last, last.time >= time { takeBackLast() }
+    }
+
+    private func takeBackLast() {
+        guard let last = finished.popLast() else { return }
+        fadeOut(last.group, duration: 0.15)
+        // The next mark gets this number.
+        markCount = last.number - 1
+        onStrokeDropped?(last.number)
     }
 
     private func fadeOut(_ group: CALayer, duration: TimeInterval) {
@@ -339,7 +424,8 @@ final class OverlayView: NSView {
     private func addBadge(number: Int, near p: CGPoint, to group: CALayer) {
         let size: CGFloat = 24
         let badge = CALayer()
-        badge.frame = CGRect(x: p.x - size - 4, y: p.y + 4, width: size, height: size)
+        // An area may start in the corner of the screen.
+        badge.frame = CGRect(x: max(bounds.minX + 2, p.x - size - 4), y: min(bounds.maxY - size - 2, p.y + 4), width: size, height: size)
         badge.backgroundColor = Self.inkColor
         badge.cornerRadius = size / 2
         badge.borderColor = CGColor(gray: 1, alpha: 1)
