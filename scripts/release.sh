@@ -45,7 +45,7 @@ fi
 
 INSTALL=0 SIGN_IDENTITY="$IDENTITY" ./scripts/build-app.sh
 APP="build/Fillm.app"
-codesign --verify --strict --verbose=1 "$APP"
+codesign --verify --deep --strict --verbose=1 "$APP"
 if grep -rqaF -e "/Users/" -e "$(id -un)" "$APP"; then
   echo "The app has paths of this Mac's folders in it, so no DMG was made."
   exit 1

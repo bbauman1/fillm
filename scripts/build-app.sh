@@ -10,23 +10,35 @@ BIN="$(swift build -c release --show-bin-path)/Fillm"
 
 APP="build/Fillm.app"
 rm -rf "$APP"
-mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$APP/Contents/Frameworks"
 cp "$BIN" "$APP/Contents/MacOS/Fillm"
 # Without what's only for debugging, which has the paths of this Mac's folders in it.
 strip -S -x "$APP/Contents/MacOS/Fillm"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
+# Updates. Its XPC services are only for sandboxed apps, and the headers only for building.
+SPARKLE="$APP/Contents/Frameworks/Sparkle.framework"
+ditto "$(dirname "$BIN")/Sparkle.framework" "$SPARKLE"
+for part in XPCServices Headers PrivateHeaders Modules; do rm -rf "$SPARKLE/$part" "$SPARKLE/Versions/B/$part"; done
 cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 cp Resources/Acknowledgements.txt "$APP/Contents/Resources/Acknowledgements.txt"
 
 IDENTITY="${SIGN_IDENTITY:-$(security find-identity -v -p codesigning 2>/dev/null | awk -F'"' '/Apple Development/ {print $2; exit}')}"
+# Only releases update themselves. Another build would be replaced by one with a different signature,
+# and lose its permissions.
+case "$IDENTITY" in "Developer ID"*) ;; *) /usr/libexec/PlistBuddy -c "Delete :SUFeedURL" "$APP/Contents/Info.plist" ;; esac
+# From the inside out, as each signature covers what's in it. Only Fillm itself gets the entitlements.
+sign() {
+  for part in "$SPARKLE/Versions/B/Autoupdate" "$SPARKLE/Versions/B/Updater.app" "$SPARKLE"; do codesign --force "$@" "$part"; done
+  codesign --force "$@" --entitlements Resources/Fillm.entitlements "$APP"
+}
 if [ -n "$IDENTITY" ]; then
   echo "Signing with: $IDENTITY"
   # Apple only notarizes apps with a timestamp.
   case "$IDENTITY" in "Developer ID"*) STAMP=--timestamp ;; *) STAMP=--timestamp=none ;; esac
-  codesign --force --deep --options runtime $STAMP --entitlements Resources/Fillm.entitlements --sign "$IDENTITY" "$APP"
+  sign --options runtime $STAMP --sign "$IDENTITY"
 else
   echo "No signing identity found; signing ad hoc (Screen Recording permission may be asked again after each rebuild)."
-  codesign --force --deep --sign - "$APP"
+  sign --sign -
 fi
 
 if [ "${INSTALL:-1}" = "1" ]; then

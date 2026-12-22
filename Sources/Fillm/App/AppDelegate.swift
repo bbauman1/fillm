@@ -41,6 +41,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // From the very first time on, so that it's there when setup is done.
         CohereModel.shared.load()
         SpeechModel.shared.load()
+        Updates.shared.isBusy = { [weak self] in self.map { $0.busy || $0.session != nil || $0.voiceNote != nil } ?? false }
+        Updates.shared.start()
         if !Settings.shared.setupDone {
             showSetup(SetupStep(rawValue: Settings.shared.setupStep) ?? .welcome)
         }
@@ -472,6 +474,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let paste = item("Paste When I Stop", #selector(toggleAutoPaste))
         paste.state = Settings.shared.autoPaste ? .on : .off
         menu.addItem(paste)
+        if !busy, session == nil, voiceNote == nil, let title = Updates.shared.title { menu.addItem(item(title, #selector(installUpdate))) }
         let settings = item("Settings…", #selector(openSettings))
         settings.keyEquivalent = ","
         menu.addItem(settings)
@@ -512,6 +515,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return i
     }
 
+    @objc private func installUpdate() { Updates.shared.update() }
     @objc private func retrySpeechModel() { SpeechStatus.retry() }
     @objc private func toggleDraw() { session?.toggleDraw() }
     @objc private func clearInk() { session?.clearInk() }

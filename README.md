@@ -16,6 +16,7 @@ https://github.com/user-attachments/assets/ffea1619-fdee-4048-9ae7-0ce57fd792a0
 - **Hold ⌃⇧ and drag** from corner to corner to draw a rectangle, like taking a screenshot of an area. While drawing stays on, just hold ⇧.
 - **Hold right ⌘** while you talk for a voice note. Or double-tap it to start, and tap it once to stop. It records only the microphone, never the screen, so it works without Screen Recording. Your words are pasted as plain text, without timestamps or files, and stay on the clipboard. The text is kept with your recordings; the sound isn't.
 - All of these can be changed in Settings › Shortcuts, also to one modifier by itself: right ⌘, ⌥, ⇧ or ⌃, or fn. Pressed along with another key, like in ⌘C, it does nothing. Keys by themselves need the Accessibility permission; without it, ⌥⇧V starts and stops voice notes.
+- **Updates** are downloaded in the background and installed when Fillm quits. To get one right away, pick **Restart to Update** in the menu.
 - Opening the app again (Spotlight, Raycast) also starts and stops a recording.
 
 ## What the agent gets
@@ -41,7 +42,7 @@ Recordings live in `~/Library/Caches/Fillm` and are deleted after 7 days (you ca
 ## Settings (menu bar icon, then Settings…)
 
 - **Shortcuts**: every shortcut, and drawing by holding or double-tapping ⌃, each on or off, or with ⌥ or fn instead
-- **General**: open at login, and setup again (introduction, permissions and a guided first recording)
+- **General**: open at login, updating automatically (on by default), looking for an update now, and setup again (introduction, permissions and a guided first recording)
 - **Recording**: video quality (Compact: 1280px, 8 fps; Balanced, the default; Sharp: 2560px, 15 fps), drawings (fade after 3 seconds by default, after 6, or stay until cleared), cleaning up rough shapes (on by default), and silencing other audio (pauses Spotify and Music and mutes the speakers, then restores both; on by default)
 - **Speech**: whether the speech model is ready, removing it, and using Apple's model only
 - **Sharing**: paste into the app you're in when you stop (on by default; needs Accessibility permission, and skips Finder), copy as (automatic by default, always files, or always text with file paths), include the video (off by default), and full-size pictures (off by default)
@@ -49,7 +50,9 @@ Recordings live in `~/Library/Caches/Fillm` and are deleted after 7 days (you ca
 
 ## Privacy
 
-Everything is recorded, transcribed and packed on your Mac. Fillm downloads its speech model once. Your screen, voice and transcripts never leave your Mac. There are no uploads, account, analytics or update check.
+Everything is recorded, transcribed and packed on your Mac. Fillm downloads its speech model once. Your screen, voice and transcripts never leave your Mac. There are no uploads, account or analytics.
+
+- **Updates**: once a day Fillm asks github.com, where its releases are, for a new version. It says which version of Fillm you have, and nothing about you or your recordings. An update is only installed if it has Fillm's signature. You can turn this off in Settings › General, and then it never asks.
 
 - The download is [Cohere Transcribe 2 Nano](https://huggingface.co/FluidInference/cohere-transcribe-2.0-nano-coreml), 585 MB from huggingface.co, at a fixed version and checked against SHA-256 checksums. It starts when the app is first opened, goes on after a quit or without a connection, and lands in `~/Library/Application Support/Fillm/Models`. You can remove it or use only Apple's model in Settings.
 - Fillm never downloads Apple's speech model. It's only the backup, if your Mac already has it.
@@ -85,4 +88,4 @@ Issues and pull requests are welcome. For anything bigger than a small fix, plea
 
 ## License
 
-[MIT](LICENSE). Fillm uses FluidAudio and Cohere Transcribe 2 Nano, both under the Apache License 2.0; see [Resources/Acknowledgements.txt](Resources/Acknowledgements.txt).
+[MIT](LICENSE). Fillm uses FluidAudio and Cohere Transcribe 2 Nano, both under the Apache License 2.0, and Sparkle, under the MIT License; see [Resources/Acknowledgements.txt](Resources/Acknowledgements.txt).

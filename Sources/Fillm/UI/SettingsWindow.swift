@@ -8,7 +8,7 @@ import SwiftUI
 /// What the settings window shows. Every change is saved at once.
 @MainActor @Observable
 final class SettingsModel {
-    struct Values: Equatable {
+    @MainActor struct Values: Equatable {
         var autoPaste = Settings.shared.autoPaste
         var pasteStyle = Settings.shared.pasteStyle
         var includeVideo = Settings.shared.includeVideo
@@ -23,6 +23,7 @@ final class SettingsModel {
         var keepDays = Settings.shared.keepDays
         var appleSpeech = Settings.shared.appleSpeechOnly
         var login = SMAppService.mainApp.status == .enabled
+        var updates = Updates.shared.isAutomatic
     }
 
     var values = Values() { didSet { save(oldValue, values) } }
@@ -45,6 +46,7 @@ final class SettingsModel {
         if new.holdToDraw != old.holdToDraw { s.holdToDraw = new.holdToDraw }
         if new.doubleTapToDraw != old.doubleTapToDraw { s.doubleTapToDraw = new.doubleTapToDraw }
         if new.drawKey != old.drawKey { s.drawKey = new.drawKey }
+        if new.updates != old.updates { Updates.shared.isAutomatic = new.updates }
         if new.appleSpeech != old.appleSpeech {
             s.appleSpeechOnly = new.appleSpeech
             CohereModel.shared.load()
@@ -154,6 +156,15 @@ struct SettingsPaneView: View {
             Toggle(isOn: $model.values.login) {
                 Text("Open at login")
                 if let error = model.loginError { Text(error) }
+            }
+        }
+        if Updates.shared.isAvailable {
+            Section {
+                Toggle(isOn: $model.values.updates) {
+                    Text("Update automatically")
+                    Text("Looks for a new version once a day and installs it when Fillm quits.")
+                }
+                LabeledContent("Fillm \(Updates.version)") { Button("Check for Updates…") { Updates.shared.update() } }
             }
         }
         Section {
@@ -312,7 +323,7 @@ struct SettingsPaneView: View {
         Section {
             Label {
                 Text("Everything stays on your Mac")
-                Text("Fillm downloads its speech model once, from \(CohereModel.host). Your screen, voice and transcripts never leave your Mac. An app only gets what you paste or drag into it, or what is pasted for you when you stop. It gets the transcript and pictures, and the video only if you turn that on. An agent in a terminal is told where the video is, and could open it.")
+                Text("Fillm downloads its speech model once, from \(CohereModel.host). If it updates automatically, it asks github.com once a day for a new version, and sends nothing about you. Your screen, voice and transcripts never leave your Mac. An app only gets what you paste or drag into it, or what is pasted for you when you stop. It gets the transcript and pictures, and the video only if you turn that on. An agent in a terminal is told where the video is, and could open it.")
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             } icon: {
                 Image(systemName: "laptopcomputer").foregroundStyle(Look.red)
