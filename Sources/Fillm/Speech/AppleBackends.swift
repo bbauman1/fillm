@@ -15,11 +15,6 @@ struct AppleModelMissing: Error {
     }
 }
 
-/// Apple's model for this version of macOS.
-func appleBackend(for locale: Locale) -> any TranscriberBackend {
-    if #available(macOS 26.0, *) { AnalyzerBackend(locale: locale) } else { SFBackend(locale: locale) }
-}
-
 typealias SpokenWord = (text: String, start: TimeInterval, end: TimeInterval)
 
 /// Groups word-level timings into readable lines: break on sentence ends,
@@ -56,9 +51,8 @@ func groupWords(_ words: [SpokenWord]) -> [SpeechSegment] {
     return out
 }
 
-// MARK: - macOS 26: SpeechAnalyzer
+// MARK: - SpeechAnalyzer
 
-@available(macOS 26.0, *)
 final class AnalyzerBackend: TranscriberBackend {
     private struct State {
         var analyzer: SpeechAnalyzer?
@@ -178,116 +172,5 @@ final class AnalyzerBackend: TranscriberBackend {
             NSLog("Fillm: finalize error: \(error)")
         }
         return await results?.value ?? []
-    }
-}
-
-// MARK: - macOS 15: SFSpeechRecognizer
-
-final class SFBackend: TranscriberBackend {
-    private struct State {
-        var recognizer: SFSpeechRecognizer?
-        var request: SFSpeechAudioBufferRecognitionRequest?
-        var task: SFSpeechRecognitionTask?
-        var offset: TimeInterval?
-        var seconds = 0.0
-        var finalWords: [SpokenWord] = []
-        var finished: CheckedContinuation<Void, Never>?
-        var done = false
-    }
-
-    private let locale: Locale
-    /// Unchecked, as Apple's recognizer and request aren't marked as safe to hand between
-    /// threads. They're only ever reached through this lock.
-    private let state = OSAllocatedUnfairLock(uncheckedState: State())
-
-    init(locale: Locale = SpeechLanguage.wanted) { self.locale = locale }
-
-    /// A recognizer that works without Apple's servers: for this locale, or else for another
-    /// region with the same language.
-    static func onDeviceRecognizer(for locale: Locale) -> SFSpeechRecognizer? {
-        if AppleModelMissing.pretended { return nil }
-        let all = SFSpeechRecognizer.supportedLocales(), language = locale.language.languageCode
-        let same = all.filter { $0.language.languageCode == language }.sorted { $0.identifier < $1.identifier }
-        return ([locale] + same).lazy.compactMap { SFSpeechRecognizer(locale: $0) }.first { $0.supportsOnDeviceRecognition }
-    }
-
-    /// Some languages only need a download from macOS. The others don't work on any Mac.
-    static func notOnDevice(_ locale: Locale) -> SpeechLanguage.NotSupported {
-        .init(language: SpeechLanguage.name(of: locale),
-              canBeAdded: SFSpeechRecognizer.supportedLocales().contains { $0.language.languageCode == locale.language.languageCode })
-    }
-
-    func prepare() async throws {
-        guard let recognizer = Self.onDeviceRecognizer(for: locale) else { throw Self.notOnDevice(locale) }
-        let status = await withCheckedContinuation { cont in
-            SFSpeechRecognizer.requestAuthorization { cont.resume(returning: $0) }
-        }
-        guard status == .authorized else { throw RecorderError.writer("Speech recognition is turned off for Fillm in System Settings.") }
-        guard recognizer.isAvailable else { throw RecorderError.writer("Speech recognition is not available.") }
-        let request = SFSpeechAudioBufferRecognitionRequest()
-        // Always. Otherwise the audio would go to Apple's servers.
-        request.requiresOnDeviceRecognition = true
-        request.shouldReportPartialResults = false
-        request.addsPunctuation = true
-        request.taskHint = .dictation
-        let task = recognizer.recognitionTask(with: request) { [weak self] result, error in
-            guard let self else { return }
-            if let result, result.isFinal {
-                let segments = result.bestTranscription.segments.map { (text: $0.substring, at: $0.timestamp, lasts: $0.duration) }
-                state.withLockUnchecked { s in
-                    let base = s.offset ?? 0
-                    s.finalWords += segments.map { (text: $0.text, start: base + $0.at, end: base + $0.at + $0.lasts) }
-                }
-            }
-            if error != nil || (result?.isFinal ?? false) { markDone() }
-        }
-        state.withLockUnchecked {
-            $0.recognizer = recognizer
-            $0.request = request
-            $0.task = task
-        }
-    }
-
-    private func markDone() {
-        let waiting = state.withLockUnchecked { s -> CheckedContinuation<Void, Never>? in
-            s.done = true
-            defer { s.finished = nil }
-            return s.finished
-        }
-        waiting?.resume()
-    }
-
-    func append(_ buffer: AVAudioPCMBuffer, at time: TimeInterval) {
-        let request = state.withLockUnchecked { s -> SFSpeechAudioBufferRecognitionRequest? in
-            if s.offset == nil { s.offset = time }
-            s.seconds = time - (s.offset ?? time)
-            return s.request
-        }
-        request?.append(buffer)
-    }
-
-    func finish() async -> [SpeechSegment] {
-        let seconds = endAudio()
-        // It doesn't always say that it's done.
-        let timeout = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(8 + seconds / 20))
-            if !Task.isCancelled { self?.markDone() }
-        }
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            let isDone = state.withLockUnchecked { s in
-                if !s.done { s.finished = cont }
-                return s.done
-            }
-            if isDone { cont.resume() }
-        }
-        timeout.cancel()
-        return groupWords(state.withLockUnchecked { $0.finalWords })
-    }
-
-    /// Returns how many seconds of sound there were.
-    private func endAudio() -> Double {
-        let (request, seconds) = state.withLockUnchecked { ($0.request, $0.seconds) }
-        request?.endAudio()
-        return seconds
     }
 }

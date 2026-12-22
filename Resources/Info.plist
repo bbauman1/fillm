@@ -19,7 +19,7 @@
     <key>CFBundleVersion</key>
     <string>1</string>
     <key>LSMinimumSystemVersion</key>
-    <string>15.0</string>
+    <string>26.0</string>
     <key>LSUIElement</key>
     <true/>
     <key>NSHighResolutionCapable</key>
@@ -28,7 +28,5 @@
     <string>Fillm pauses Spotify or Music while you record, then resumes them.</string>
     <key>NSMicrophoneUsageDescription</key>
     <string>Fillm records your voice so you can narrate feedback for your agents.</string>
-    <key>NSSpeechRecognitionUsageDescription</key>
-    <string>Fillm transcribes your narration on this Mac so agents get timestamped text.</string>
 </dict>
 </plist>

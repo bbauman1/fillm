@@ -1,24 +1,21 @@
 import AppKit
 import ApplicationServices
 import AVFoundation
-import Speech
 import Synchronization
 
 /// The permissions the app has right now.
 struct Permissions: Equatable, Sendable {
-    enum Kind: String, Sendable { case microphone, screen, accessibility, speech }
+    enum Kind: String, Sendable { case microphone, screen, accessibility }
 
     var microphone: AVAuthorizationStatus
     var hasMicrophone: Bool
     var screen: Bool
     var accessibility: Bool
-    /// Only macOS 15 asks for this.
-    var speech = SFSpeechRecognizerAuthorizationStatus.authorized
 
     static var now: Permissions {
         pretended ?? Permissions(microphone: AVCaptureDevice.authorizationStatus(for: .audio),
                                  hasMicrophone: AVCaptureDevice.default(for: .audio) != nil,
-                                 screen: CGPreflightScreenCaptureAccess(), accessibility: AXIsProcessTrusted(), speech: speechStatus)
+                                 screen: CGPreflightScreenCaptureAccess(), accessibility: AXIsProcessTrusted())
     }
 
     static var canPaste: Bool { pretended?.accessibility ?? AXIsProcessTrusted() }
@@ -56,9 +53,7 @@ struct Permissions: Equatable, Sendable {
         switch kind {
         case .microphone:
             guard AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined else { return openSettings(kind) }
-            AVCaptureDevice.requestAccess(for: .audio) { _ in
-                if #unavailable(macOS 26) { SFSpeechRecognizer.requestAuthorization { _ in } }
-            }
+            AVCaptureDevice.requestAccess(for: .audio) { _ in }
         case .screen:
             // macOS (seen on 27.2) only puts the app in the list once its own prompt is answered, and
             // the prompt's button opens the list. So never open the list over a prompt.
@@ -83,8 +78,6 @@ struct Permissions: Equatable, Sendable {
                     openScreenSettings()
                 }
             }
-        case .speech:
-            if SFSpeechRecognizer.authorizationStatus() == .notDetermined { SFSpeechRecognizer.requestAuthorization { _ in } } else { openSettings(kind) }
         case .accessibility:
             // Reading the status already put the app in the list, so there's no need for macOS's prompt.
             openSettings(kind)
@@ -134,13 +127,7 @@ struct Permissions: Equatable, Sendable {
         case .microphone: "Privacy_Microphone"
         case .screen: "Privacy_ScreenCapture"
         case .accessibility: "Privacy_Accessibility"
-        case .speech: "Privacy_SpeechRecognition"
         }
         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(pane)") { NSWorkspace.shared.open(url) }
-    }
-
-    private static var speechStatus: SFSpeechRecognizerAuthorizationStatus {
-        if #available(macOS 26, *) { return .authorized }
-        return SFSpeechRecognizer.authorizationStatus()
     }
 }
