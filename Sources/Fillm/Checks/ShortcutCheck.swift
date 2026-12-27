@@ -85,7 +85,7 @@ enum ShortcutCheck {
         let s = Shortcuts(defaults: own)
         Shortcuts.shared = s
         s.start(Dictionary(uniqueKeysWithValues: Shortcuts.Action.allCases.map { ($0, { _ in }) }))
-        note("the defaults: \(Shortcuts.Action.allCases.compactMap { s.label($0) })", Shortcuts.Action.allCases.map { s.label($0) } == ["⌥⇧R", "right ⌘", "⌥⇧D", "⌥⇧C"])
+        note("the defaults: \(Shortcuts.Action.allCases.compactMap { s.label($0) })", Shortcuts.Action.allCases.map { s.label($0) } == ["⌥⇧R", "⌥⇧A", "⌥⇧4", "⌥⇧P", "right ⌘", "⌥⇧E", "⌥⇧L", "⌥⇧D", "⌥⇧C"])
         /// Types something into the field, and says what it's set to and what was wrong.
         func type(_ action: Shortcuts.Action, _ events: [(NSEvent.EventType, Int, NSEvent.ModifierFlags, UInt)]) -> (String?, String?) {
             let typing = ShortcutTyping()

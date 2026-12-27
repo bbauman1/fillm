@@ -1,5 +1,4 @@
 import AppKit
-import SwiftUI
 
 @MainActor
 final class SetupWindow: NSObject, NSWindowDelegate {
@@ -21,9 +20,7 @@ final class SetupWindow: NSObject, NSWindowDelegate {
         window.titlebarAppearsTransparent = true
         window.isMovableByWindowBackground = true
         window.isReleasedWhenClosed = false
-        let content = NSHostingView(rootView: SetupView(model: model))
-        content.safeAreaRegions = [] // it goes up behind the title bar
-        window.contentView = content
+        window.contentView = SetupView(model: model)
         window.delegate = self
         window.center()
         model.onSettings = { [weak self] in self?.moveAside(for: $0) }

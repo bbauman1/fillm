@@ -33,7 +33,7 @@ final class Microphone: NSObject, AVCaptureAudioDataOutputSampleBufferDelegate {
     }
 
     func start() throws {
-        guard let device = AVCaptureDevice.default(for: .audio) else { throw RecorderError.writer("No microphone was found.") }
+        guard let device = Microphones.device else { throw RecorderError.writer("No microphone was found.") }
         let input = try AVCaptureDeviceInput(device: device), output = AVCaptureAudioDataOutput()
         output.audioSettings = [AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: 48_000, AVNumberOfChannelsKey: 1,
                                 AVLinearPCMBitDepthKey: 32, AVLinearPCMIsFloatKey: true, AVLinearPCMIsNonInterleaved: true]

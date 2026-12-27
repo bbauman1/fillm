@@ -18,6 +18,8 @@ enum PasteStyle: String, CaseIterable {
         "net.kovidgoyal.kitty", "com.github.wez.wezterm", "org.alacritty",
     ]
 
+    static func isTerminal(_ bundleID: String?) -> Bool { bundleID.map(terminals.contains) ?? false }
+
     /// How many files to give an app we know nothing about. ChatGPT is said to take 10 in a message.
     static let fewestFiles = 10
 

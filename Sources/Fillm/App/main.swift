@@ -28,6 +28,11 @@ let checks: [String: @MainActor (URL) async throws -> Void] = [
     "--waiting-check": { try await WaitingCheck.run(writingTo: $0, delegate: delegate) },
     "--download-check": { try await SetupCheck.download(into: $0) },
     "--setup-pictures": { try await SetupPictures.write(to: $0) },
+    "--style-check": { try await StyleCheck.run(writingTo: $0) },
+    "--ink-check": { try InkCheck.run(writingTo: $0) },
+    "--shot-check": { try await ShotCheck.run(writingTo: $0) },
+    "--parts-check": { try await PartsCheck.run(writingTo: $0) },
+    "--films": { try await Films.run(in: $0) },
 ]
 if arguments.count >= 3, let check = checks[arguments[1]] {
     Task { @MainActor in

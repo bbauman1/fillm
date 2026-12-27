@@ -10,11 +10,16 @@ https://github.com/user-attachments/assets/ffea1619-fdee-4048-9ae7-0ce57fd792a0
 
 ## Using it
 
-- **⌥⇧R** start / stop. Stopping copies a timestamped transcript and small pictures of the key moments to the clipboard. They are also pasted into the app you were in, or you can drag the files from the little pill that pops up. The recording bar turns into it when you stop. Point at it for more: copy again (⌘C), copy as text (⌘T), save (⌘S), show in Finder (⌘R), close (esc). These shortcuts only work while the pointer is on it.
-- **Hold ⌃ Control and drag** to draw. It starts at once, and the cursor ring turns red. Accidents are taken back: strokes under 12 points long, strokes made while ⌃ was held for less than 0.15 s, and ones that turned into a shortcut like ⌃C. **Double-tap ⌃**, or press **⌥⇧D**, to keep drawing on without holding it; the same again or Esc turns it off. Clicks don't reach other apps while it's on. **⌥⇧C** clears ink. Each stroke gets a numbered badge.
+- **⌥⇧R** start / stop. Stopping copies a timestamped transcript and small pictures of the key moments to the clipboard. They are also pasted into the app you were in, or you can drag the files from the little pill that pops up. The recording bar turns into it when you stop, shows what it's doing (transcribing, polishing, picking the moments), and goes away by itself a few seconds after pasting. Point at it to keep it and for more: copy again (⌘C), copy as text (⌘T), save (⌘S), show in Finder (⌘R), close (esc). These shortcuts only work while the pointer is on it.
+- **⌥⇧A** records one window or an area instead of the whole screen. Drag an area, click a window, or click the desktop for the whole screen after all; Esc cancels. What's outside is dimmed while you record and isn't in the video, and positions in the transcript are of that part. The area stays where it is if the window moves.
+- **⌥⇧4** takes a screenshot to draw on. Drag an area or click a window, like for a recording. Then drag to draw (rough shapes become neat ones here too) and click, or just start typing, to add a note; a note can be dragged, and clicking it changes it. **↩** or the green button copies the picture and pastes it into the app you were in, **⌘C** only copies it, **⌘Z** takes the last thing back, and **Esc** cancels. A terminal gets the path of the file instead of the picture. It needs Screen Recording, and works without a microphone.
+- **⌥⇧P**, or the pause button in the bar, pauses and resumes. Nothing is recorded meanwhile and the timer stands still. The transcript says where the pause was and how long it took.
+- **Hold ⌃ Control and drag** to draw. It starts at once, and the cursor ring turns red. Accidents are taken back: strokes under 12 points long, strokes made while ⌃ was held for less than 0.15 s, and ones that turned into a shortcut like ⌃C. **Double-tap ⌃**, or press **⌥⇧D**, to keep drawing on without holding it; the same again or Esc turns it off. Clicks don't reach other apps while it's on. **⌥⇧C** clears ink. Each stroke gets a numbered badge. The ink is thicker where you draw slowly, and a circle, rectangle, underline, line, arrow or scribble is named in the transcript, with where an arrow points.
 - **Rough shapes become neat ones** when you let go: rectangles, circles and ovals, arrows and straight lines. An arrow's head can be a separate stroke, if you draw it right after the line. Anything else stays as you drew it. You can turn this off in Settings › Recording.
 - **Hold ⌃⇧ and drag** from corner to corner to draw a rectangle, like taking a screenshot of an area. While drawing stays on, just hold ⇧.
-- **Hold right ⌘** while you talk for a voice note. Or double-tap it to start, and tap it once to stop. It records only the microphone, never the screen, so it works without Screen Recording. Your words are pasted as plain text, without timestamps or files, and stay on the clipboard. The text is kept with your recordings; the sound isn't.
+- **Hold right ⌘** while you talk for a voice note. Or double-tap it to start, and tap it once to stop. It records only the microphone, never the screen, so it works without Screen Recording. Your words are pasted as plain text, without timestamps or files, and stay on the clipboard. They are written the way you chose in Settings › Writing; the pill can copy them as you said them (⌘O). **Esc** throws the note away. While you talk, the bar is only the time, the sound of your voice and a stop button. The text is kept with your recordings; the sound isn't.
+- **⌥⇧E** changes text you've selected: select it, press ⌥⇧E, say what to change (“make this shorter”, “translate to German”), and press it again. The new text is pasted over the selection, and the pill can copy the text as it was (⌘O). It's done by Apple Intelligence on your Mac, so it needs a Mac that has it, and the Accessibility permission to read the selection. Up to 400 words at a time. If the change strays too far, nothing is pasted.
+- **⌥⇧L** pastes your last recording, screenshot or voice note again, into the app in front.
 - All of these can be changed in Settings › Shortcuts, also to one modifier by itself: right ⌘, ⌥, ⇧ or ⌃, or fn. Pressed along with another key, like in ⌘C, it does nothing. Keys by themselves need the Accessibility permission; without it, ⌥⇧V starts and stops voice notes.
 - **Updates** are downloaded in the background and installed when Fillm quits. To get one right away, pick **Restart to Update** in the menu.
 - Opening the app again (Spotlight, Raycast) also starts and stops a recording.
@@ -23,7 +28,7 @@ https://github.com/user-attachments/assets/ffea1619-fdee-4048-9ae7-0ce57fd792a0
 
 Most agents can't play video, so by default they get stills and text:
 
-1. `feedback-<time>-transcript.md`: an on-device transcript merged into one timeline with the marks, clicks and changes on screen. Positions are percentages of the screen. Lines point to the numbered picture that shows them, like `→ #3`.
+1. `feedback-<time>-transcript.md`: an on-device transcript merged into one timeline with the marks, clicks and changes on screen. Positions are percentages of the screen. Lines point to the numbered picture that shows them, like `→ #3`. It names the app in front and the title of its window each time that changes, says where the recording was paused, and says so if only a window or an area was recorded.
 2. `feedback-<time>-01.jpg` and so on: numbered pictures, packed onto sheets of at most 1536x1024 so that models don't scale them down. A mark or a click is a close-up at full size. The whole screen is shown small, only when it has changed. An animation, layout shift, page change or scroll is shown before, during and after. If something opened and closed again, you see it open. Highlights that only follow the cursor are joined into one picture, and left out first. There are up to 12 moments for the first minute and one more for every 15 seconds after that; marks are always kept.
 
 How it's copied depends on the app in front when you stop:
@@ -37,20 +42,21 @@ With **Include the video** on, there is also `feedback-<time>.mp4`: H.264 + mono
 
 The folder also has a `feedback-<time>-events.json` with the raw marks, clicks, cursor path, speech and motions, so the files above can be made again from the video. It is not copied.
 
-Recordings live in `~/Library/Caches/Fillm` and are deleted after 7 days (you can change that). The menu lists recent ones to copy, open or save again. Use **Save…** there or on the pill to keep one; it always saves the video, transcript and frames. Voice notes are in the same list, marked "Voice note", and are only text.
+Recordings live in `~/Library/Caches/Fillm` and are deleted after 7 days (you can change that). The menu lists recent ones to copy, open or save again. Use **Save…** there or on the pill to keep one; it always saves the video, transcript and frames. Voice notes are in the same list, marked "Voice note", and are only text. Screenshots are there too, each as one PNG.
 
 ## Settings (menu bar icon, then Settings…)
 
 - **Shortcuts**: every shortcut, and drawing by holding or double-tapping ⌃, each on or off, or with ⌥ or fn instead
-- **General**: open at login, updating automatically (on by default), looking for an update now, and setup again (introduction, permissions and a guided first recording)
-- **Recording**: video quality (Compact: 1280px, 8 fps; Balanced, the default; Sharp: 2560px, 15 fps), drawings (fade after 3 seconds by default, after 6, or stay until cleared), cleaning up rough shapes (on by default), and silencing other audio (pauses Spotify and Music and mutes the speakers, then restores both; on by default)
+- **General**: open at login, updating automatically (on by default), looking for an update now, the recording bar (top or bottom of the screen, and how long it stays once it's pasted: not at all, a moment, or 20 seconds), and setup again (introduction, permissions and a guided first recording)
+- **Writing**: how voice notes are written. Formality goes from Texting (all lowercase) through Casual, Natural (the default: what you said, tidied up) and Polished (without the detours) to Formal (written out in full), with a preview. Capitals, capital I, the full stop at the end and apostrophes can each be changed, and so can leaving out filler words and words said twice. Replacements fix names and words that keep coming out wrong. **Rewrite with Apple Intelligence** (on by default on Macs that have it) smooths the text on your Mac to match the formality and follows your own instructions; if the rewrite strays from what you said, you get the tidied text instead. **Paragraphs and lists** (off by default) keeps a line break where you say “new paragraph” or “new line”, and lets the rewrite split a long note into paragraphs; never in a terminal, where a line break can run a command. **In these apps** gives an app its own formality, and its own choice about paragraphs, for voice notes that are pasted into it. **Tidy recordings too** (off by default) takes filler words out of screen recordings and applies your replacements. The menu's **Voice Note Style** changes the formality without opening Settings. The rules know English; other languages keep their words and only get the capitals and the full stop.
+- **Recording**: which microphone to use (the Mac's own choice by default; if the one you chose isn't connected, the Mac's choice is used until it is), video quality (Compact: 1280px, 8 fps; Balanced, the default; Sharp: 2560px, 15 fps), drawings (fade after 3 seconds by default, after 6, or stay until cleared), cleaning up rough shapes (on by default), and silencing other audio (pauses Spotify and Music and mutes the speakers, then restores both; on by default)
 - **Speech**: whether the speech model is ready, removing it, and using Apple's model only
 - **Sharing**: paste into the app you're in when you stop (on by default; needs Accessibility permission, and skips Finder), copy as (automatic by default, always files, or always text with file paths), include the video (off by default), and full-size pictures (off by default)
 - **Privacy**: delete recordings after 1, 7 (default) or 30 days, and whether each permission is on
 
 ## Privacy
 
-Everything is recorded, transcribed and packed on your Mac. Fillm downloads its speech model once. Your screen, voice and transcripts never leave your Mac. There are no uploads, account or analytics.
+Everything is recorded, transcribed, tidied and packed on your Mac. Rewriting uses Apple Intelligence on the Mac, never a server. Fillm downloads its speech model once. Your screen, voice and transcripts never leave your Mac. There are no uploads, account or analytics.
 
 - **Updates**: once a day Fillm asks github.com, where its releases are, for a new version. It says which version of Fillm you have, and nothing about you or your recordings. An update is only installed if it has Fillm's signature. You can turn this off in Settings › General, and then it never asks.
 
@@ -76,7 +82,7 @@ On first use macOS asks for Screen Recording and Microphone permission. If Spoti
 
 `DRAFT=1 ./scripts/release.sh` makes a DMG that runs on your own Mac. A signed and notarized DMG for other Macs needs your own Apple Developer ID; the top of `scripts/release.sh` says how to set it up.
 
-The `scripts/*-check.sh` scripts test setup, permissions, shortcuts and more without touching your settings.
+The `scripts/*-check.sh` scripts test setup, permissions, shortcuts, writing styles, ink and more without touching your settings.
 
 ## Evals
 

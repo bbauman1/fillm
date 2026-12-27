@@ -4,7 +4,10 @@ import Foundation
 /// Everything a recording's output is made from besides the video itself. Saved next to
 /// the video, so that the transcript and frames can be made again later.
 struct EventLog: Codable {
-    struct Mark: Codable { let number: Int, start: TimeInterval, end: TimeInterval, bounds: CGRect }
+    struct Mark: Codable {
+        let number: Int, start: TimeInterval, end: TimeInterval, bounds: CGRect
+        var shape: MarkShape? = nil
+    }
     struct Click: Codable { let time: TimeInterval, x: CGFloat, y: CGFloat }
     struct Cursor: Codable { let time: TimeInterval, x: CGFloat, y: CGFloat }
     struct Speech: Codable { let start: TimeInterval, end: TimeInterval, text: String }
@@ -28,6 +31,9 @@ struct EventLog: Codable {
     var cursor: [Cursor]
     var speech: [Speech]
     var motions: [Moved]
+    var fronts: [FrontWindow]?
+    var pauses: [Pause]?
+    var part: String?
 
     init(_ t: Transcript, motions: [Motion], inkFade: TimeInterval) {
         duration = t.duration
@@ -36,11 +42,14 @@ struct EventLog: Codable {
         recordedAt = t.recordedAt
         transcriptionNote = t.transcriptionNote
         speechNote = t.speechNote
+        fronts = t.fronts.isEmpty ? nil : t.fronts
+        pauses = t.pauses.isEmpty ? nil : t.pauses
+        part = t.part
         self.inkFade = inkFade
         marks = []; clicks = []; inkCleared = []
         for e in t.events {
             switch e.kind {
-            case let .mark(number, bounds, end): marks.append(Mark(number: number, start: e.time, end: end, bounds: bounds))
+            case let .mark(number, bounds, end): marks.append(Mark(number: number, start: e.time, end: end, bounds: bounds, shape: e.shape))
             case let .click(p, _): clicks.append(Click(time: e.time, x: p.x, y: p.y))
             case .clearInk: inkCleared.append(e.time)
             }
@@ -54,7 +63,7 @@ struct EventLog: Codable {
 
     /// The transcript and motions as they were before packaging.
     func restored() -> (transcript: Transcript, motions: [Motion]) {
-        var events = marks.map { TimelineEvent(time: $0.start, kind: .mark(number: $0.number, bounds: $0.bounds, end: $0.end)) }
+        var events = marks.map { TimelineEvent(time: $0.start, kind: .mark(number: $0.number, bounds: $0.bounds, end: $0.end), shape: $0.shape) }
         events += clicks.map { TimelineEvent(time: $0.time, kind: .click(CGPoint(x: $0.x, y: $0.y))) }
         events += inkCleared.map { TimelineEvent(time: $0, kind: .clearInk) }
         events.sort { $0.time < $1.time }
@@ -65,11 +74,12 @@ struct EventLog: Codable {
             motion.isHover = m.hover ?? false
             return motion
         }
-        let transcript = Transcript(duration: duration, size: size, fps: fps, recordedAt: recordedAt,
+        var transcript = Transcript(duration: duration, size: size, fps: fps, recordedAt: recordedAt,
                                     speech: speech.map { SpeechSegment(start: $0.start, end: $0.end, text: $0.text) },
                                     events: events, cursorSamples: cursor.map { ($0.time, CGPoint(x: $0.x, y: $0.y)) },
                                     transcriptionNote: transcriptionNote,
                                     speechNote: speechNote)
+        (transcript.fronts, transcript.pauses, transcript.part) = (fronts ?? [], pauses ?? [], part)
         return (transcript, motions)
     }
 

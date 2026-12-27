@@ -1,7 +1,6 @@
 import AppKit
 import AVFoundation
 import ScreenCaptureKit
-import SwiftUI
 
 /// Pictures of every setup step and settings pane, in made-up states, light and dark:
 /// `open -g -n "Fillm.app" --args --setup-pictures <folder>`
@@ -38,7 +37,22 @@ enum SetupPictures {
         for (mode, name) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
             NSApp.appearance = NSAppearance(named: name)
             let suffix = mode
+            let only = UserDefaults.standard.string(forKey: "only")
+            var backdrop: NSWindow?
+            if let screen = NSScreen.main, let image = NSImage(contentsOf: folder.appendingPathComponent("backdrop-\(mode).png")) {
+                let back = NSWindow(contentRect: screen.frame, styleMask: .borderless, backing: .buffered, defer: false)
+                back.isReleasedWhenClosed = false
+                let view = NSImageView(image: image)
+                view.imageScaling = .scaleAxesIndependently
+                back.contentView = view
+                back.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopWindow)) + 1)
+                back.ignoresMouseEvents = true
+                back.orderFrontRegardless()
+                backdrop = back
+            }
+            defer { backdrop?.orderOut(nil) }
             func shoot(_ window: ClosableWindow, _ name: String) async throws {
+                if let only, !name.contains(only) { return window.close() }
                 window.looksActive = true
                 // Behind everything, so that it isn't in the way. The picture is of the window alone.
                 window.level = .normal
@@ -48,7 +62,11 @@ enum SetupPictures {
                 try await Task.sleep(for: .milliseconds(450))
                 let url = folder.appendingPathComponent("onboarding-settings-\(name)-\(suffix).png")
                 // Another build than the installed one isn't allowed to, and asking would put macOS's prompt on the screen.
-                if CGPreflightScreenCaptureAccess() { try await picture(of: CGWindowID(window.windowNumber), to: url) } else { try drawing(of: window, to: url) }
+                if let backdrop, let screen = NSScreen.main, let id = screen.displayID, CGPreflightScreenCaptureAccess() {
+                    window.center()
+                    try await Task.sleep(for: .milliseconds(150))
+                    try await Shots.take([CGWindowID(backdrop.windowNumber), CGWindowID(window.windowNumber)], window.frame.insetBy(dx: -30, dy: -30), frame: screen.frame, id: id, to: url)
+                } else if CGPreflightScreenCaptureAccess() { try await picture(of: CGWindowID(window.windowNumber), to: url) } else { try drawing(of: window, to: url) }
                 window.close()
             }
             for (name, step, permissions, change) in states {
@@ -65,7 +83,7 @@ enum SetupPictures {
                 model.guide = guide
                 let window = ClosableWindow(contentRect: NSRect(x: 0, y: 0, width: 430, height: 180), styleMask: .borderless, backing: .buffered, defer: false)
                 window.isReleasedWhenClosed = false
-                window.contentView = NSHostingView(rootView: CornerGuide(model: model))
+                window.contentView = CornerGuide(model: model)
                 window.center()
                 try await shoot(window, "corner-" + name)
             }
@@ -75,9 +93,9 @@ enum SetupPictures {
             }
             for (name, state) in [("downloading", CohereModel.State.downloading(0.42, left: 55)), ("failed", .failed("There's no internet connection. The download goes on once there is.")), ("ready", .ready)] {
                 CohereModel.shared.pretend(state)
-                try await shoot(ClosableWindow(NSHostingController(rootView: SpeechExplanation(status: SpeechStatus.now!))), "speech-explanation-" + name)
+                try await shoot(ClosableWindow(Hold(SpeechExplanation(status: SpeechStatus.now!))), "speech-explanation-" + name)
             }
-            try await shoot(ClosableWindow(NSHostingController(rootView: AcknowledgementsView())), "acknowledgements")
+            try await shoot(ClosableWindow(Hold(AcknowledgementsView(), size: NSSize(width: 560, height: 480))), "acknowledgements")
             let mine = Shortcuts.shared, suite = "app.fillm.pictures"
             for (name, allowed) in [("right-command", true), ("not-allowed", false)] {
                 guard let own = UserDefaults(suiteName: suite) else { continue }
@@ -95,6 +113,26 @@ enum SetupPictures {
             for pane in SettingsPane.allCases {
                 try await shoot(ClosableWindow(SettingsTabs(SettingsModel(), pane: pane)), "settings-" + pane.rawValue)
             }
+            let before = Settings.shared.writingStyle
+            var texting = WritingStyle(), custom = WritingStyle(), formal = WritingStyle()
+            texting.formality = .texting
+            texting.marks = Formality.texting.marks
+            custom.formality = .casual
+            custom.marks = Formality.casual.marks
+            custom.marks.capitals = true
+            custom.marks.capitalI = true
+            formal.formality = .formal
+            formal.rewrite = true
+            formal.instructions = "British spelling. No emoji."
+            formal.replacements = [.init(heard: "film", written: "Fillm"), .init(heard: "clawed code", written: "Claude Code")]
+            formal.paragraphs = true
+            formal.apps = [.init(bundle: "com.apple.MobileSMS", name: "Messages", formality: .texting), .init(bundle: "com.apple.mail", name: "Mail", formality: .polished, paragraphs: true)]
+            for (name, style, height) in [("texting", texting, 580.0), ("custom", custom, 580), ("formal-whole", formal, 1560)] {
+                Settings.shared.writingStyle = style
+                let fits = min(height, (NSScreen.main?.visibleFrame.height ?? 900) - 90)
+                try await shoot(ClosableWindow(SettingsTabs(SettingsModel(), pane: .writing, height: fits)), "settings-writing-" + name)
+            }
+            Settings.shared.writingStyle = before
         }
     }
 

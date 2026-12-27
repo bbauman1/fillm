@@ -2,11 +2,10 @@ import AppKit
 import AVFoundation
 import Carbon
 import Observation
-import SwiftUI
 
 /// A borderless window that never takes the keyboard from the app in front.
 class FloatingPanel: NSPanel {
-    init(_ view: some View) {
+    init(_ view: NSView) {
         super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         isOpaque = false
         backgroundColor = .clear
@@ -15,15 +14,12 @@ class FloatingPanel: NSPanel {
         hidesOnDeactivate = false
         isReleasedWhenClosed = false
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
-        contentView = FirstMouseHost(rootView: AnyView(view))
+        contentView = view
     }
 
     override var canBecomeKey: Bool { false }
-}
 
-/// Buttons react to the first click, as the window is never the active one.
-private final class FirstMouseHost: NSHostingView<AnyView> {
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    @objc func _hasActiveAppearanceIgnoringKeyFocus() -> Bool { true }
 }
 
 /// One bar at the top of the screen for a whole recording: the controls, then a moment of
@@ -31,6 +27,28 @@ private final class FirstMouseHost: NSHostingView<AnyView> {
 @MainActor @Observable
 final class BarModel {
     enum Phase: Int { case recording, finishing, result }
+
+    enum Step: Int {
+        case transcribing, polishing, editing, packing
+
+        var title: String {
+            switch self {
+            case .transcribing: "Transcribing…"
+            case .polishing: "Polishing…"
+            case .editing: "Changing the text…"
+            case .packing: "Picking the moments…"
+            }
+        }
+
+        var symbol: String {
+            switch self {
+            case .transcribing: "waveform"
+            case .polishing: "sparkles"
+            case .editing: "wand.and.sparkles"
+            case .packing: "photo.stack"
+            }
+        }
+    }
 
     struct Action: Identifiable {
         let symbol: String, title: String, keys: String
@@ -41,16 +59,22 @@ final class BarModel {
     }
 
     var phase = Phase.recording
+    var step = Step.transcribing
+    var shown = true
+    let place: BarPlace
 
     // While recording
     var seconds = 0
     /// The last few levels, oldest first. From 0 to 1.
-    var levels = [CGFloat](repeating: 0, count: 5)
+    var levels = [CGFloat](repeating: 0, count: 7)
     var drawing = false
     /// Without holding Control, until it's turned off.
     var drawingStays = false
     /// Recording without a microphone.
     var silent = false
+    var paused = false
+    var canPause = false
+    @ObservationIgnored var onPause: () -> Void = {}
     /// Records the voice only, so there's nothing to draw on.
     let voiceNote: Bool
     /// Only useful if drawings stay. The shortcut always works.
@@ -79,235 +103,10 @@ final class BarModel {
     /// Where the glass is in its window, from the top left.
     @ObservationIgnored var frame = CGRect.zero
 
-    init(showsClear: Bool, voiceNote: Bool = false) {
+    init(showsClear: Bool, voiceNote: Bool = false, place: BarPlace = Settings.shared.barPlace) {
         self.showsClear = showsClear
         self.voiceNote = voiceNote
-    }
-}
-
-/// Its size goes smoothly from one subview's size to another's.
-private struct Morph: Layout {
-    var weights: AnimatablePair<CGFloat, AnimatablePair<CGFloat, CGFloat>>
-    var animatableData: AnimatablePair<CGFloat, AnimatablePair<CGFloat, CGFloat>> {
-        get { weights }
-        set { weights = newValue }
-    }
-
-    init(_ shown: Int) {
-        let w = (0..<3).map { $0 == shown ? CGFloat(1) : 0 }
-        weights = AnimatablePair(w[0], AnimatablePair(w[1], w[2]))
-    }
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        zip(subviews, [weights.first, weights.second.first, weights.second.second]).reduce(CGSize.zero) { sum, part in
-            let size = part.0.sizeThatFits(.unspecified)
-            return CGSize(width: sum.width + size.width * part.1, height: sum.height + size.height * part.1)
-        }
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        for s in subviews { s.place(at: CGPoint(x: bounds.midX, y: bounds.minY), anchor: .top, proposal: .unspecified) }
-    }
-}
-
-struct BarView: View {
-    let model: BarModel
-    private var shortcuts: Shortcuts { .shared }
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    /// To see it without the system setting: `-reduceMotion YES`
-    static let reduced = UserDefaults.standard.bool(forKey: "reduceMotion")
-
-    var body: some View {
-        let moves: Animation? = reduceMotion || Self.reduced ? nil : .spring(duration: 0.3, bounce: 0.12)
-        let shape = RoundedRectangle(cornerRadius: model.open ? 22 : 20, style: .continuous)
-        Morph(model.phase.rawValue) {
-            page(.recording) { controls }
-            page(.finishing) { finishing }
-            page(.result) { result }
-        }
-        .clipShape(shape)
-        .pane(model.open ? 22 : 20)
-        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { model.frame = $0 }
-        .animation(moves, value: model.phase)
-        .animation(moves, value: model.open)
-        .animation(moves, value: model.waiting)
-        .padding(Look.margin)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-    }
-
-    private func page(_ phase: BarModel.Phase, @ViewBuilder _ content: () -> some View) -> some View {
-        let shown = model.phase == phase
-        return content().fixedSize()
-            // What was there goes first, so that two texts are never on top of each other.
-            // Only the opacity: with Reduce Motion, nothing may slide.
-            .animation(shown ? .easeOut(duration: 0.18).delay(0.09) : .easeOut(duration: 0.1)) { $0.opacity(shown ? 1 : 0) }
-            .allowsHitTesting(shown).accessibilityHidden(!shown)
-    }
-
-    // MARK: Recording
-
-    private var controls: some View {
-        HStack(spacing: 2) {
-            HStack(spacing: 8) {
-                if model.voiceNote {
-                    Image(systemName: "mic.fill").font(.system(size: 13, weight: .medium)).foregroundStyle(Look.red).accessibilityLabel("Recording a voice note")
-                } else {
-                    Circle().fill(Look.red).frame(width: 9, height: 9).accessibilityLabel("Recording")
-                }
-                Text(String(format: "%d:%02d", model.seconds / 60, model.seconds % 60))
-                    .font(.system(size: 14, weight: .semibold, design: .rounded)).monospacedDigit()
-                if model.silent {
-                    Image(systemName: "mic.slash.fill").font(.system(size: 12)).foregroundStyle(.orange)
-                        .accessibilityLabel("Without your voice").help("Recording without your voice")
-                } else {
-                    HStack(spacing: 2.5) {
-                        ForEach(model.levels.indices, id: \.self) { i in
-                            Capsule().fill(.green).frame(width: 3, height: 3 + 13 * model.levels[i])
-                        }
-                    }
-                    .frame(height: 16).animation(.linear(duration: 0.1), value: model.levels).accessibilityHidden(true)
-                }
-            }
-            .padding(.leading, 10).padding(.trailing, 8)
-            if !model.voiceNote { drawing }
-            Button(action: model.onStop) { label("stop.fill", "Stop", shortcuts.label(model.voiceNote ? .voiceNote : .record), on: .white) }
-                .buttonStyle(BarButton(fill: Look.red)).padding(.leading, 4).help(model.voiceNote ? "Stop and copy the text" : "Stop and copy")
-        }
-        .padding(5)
-    }
-
-    @ViewBuilder private var drawing: some View {
-        Button(action: model.onDraw) { label("pencil.tip", model.drawing ? "Drawing" : "Draw", model.drawingStays ? "esc" : shortcuts.drawKeys) }
-            .buttonStyle(BarButton(on: model.drawing))
-            .help(model.drawingStays ? "Clicks draw. Hold ⇧ for a rectangle. Press esc to stop drawing" : "\(shortcuts.howToDraw.capitalizedFirst) to draw. \(shortcuts.howToDrawRectangle)")
-        if model.showsClear {
-            Button(action: model.onClear) { label("eraser", "Clear", shortcuts.label(.clear)) }.buttonStyle(BarButton()).help("Clear what you drew")
-        }
-    }
-
-    private func label(_ symbol: String, _ title: String, _ keys: String?, on: Color? = nil) -> some View {
-        HStack(spacing: 5) {
-            Image(systemName: symbol).font(.system(size: on == nil ? 12 : 10, weight: .medium))
-            Text(title).fixedSize()
-            if let keys { Keys(keys, on: on) }
-        }
-    }
-
-    // MARK: Finishing
-
-    @ViewBuilder private var finishing: some View {
-        if model.waiting {
-            HStack(spacing: 2) {
-                WaitingForSpeech().padding(.leading, 10).padding(.trailing, 8)
-                // A voice note is nothing but words.
-                if !model.voiceNote {
-                    Button("Send Without Words", action: model.onSkip).buttonStyle(BarButton()).help("Copies the pictures and marks now")
-                }
-                Button("Cancel", action: model.onCancel).buttonStyle(BarButton()).help(model.voiceNote ? "Deletes the voice note" : "Deletes the recording")
-            }
-            .padding(5)
-        } else {
-            HStack(spacing: 8) {
-                ProgressView().controlSize(.small)
-                Text("Finishing…").font(.system(size: 13, weight: .semibold))
-            }
-            .padding(.horizontal, 16).frame(height: 40)
-        }
-    }
-
-    // MARK: Result
-
-    private var result: some View {
-        VStack(spacing: 6) {
-            HStack(spacing: 10) {
-                if let picture = model.picture {
-                    Image(nsImage: picture).resizable().scaledToFill().frame(width: 48, height: 30)
-                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(.white.opacity(0.25), lineWidth: 0.5))
-                }
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(model.title).font(.system(size: 13, weight: .semibold))
-                    if model.open { Text(model.detail).font(.system(size: 11)).foregroundStyle(.primary.opacity(0.65)) }
-                }
-                .lineLimit(1)
-                if model.open { Spacer(minLength: 0) }
-                Image(systemName: model.warning ? "exclamationmark.triangle.fill" : "checkmark.circle.fill").font(.system(size: 15))
-                    .foregroundStyle(model.warning ? .orange : .green).accessibilityHidden(true)
-            }
-            .padding(.horizontal, 5).frame(height: 34)
-            .overlay { if !model.voiceNote { DragArea(model: model).help("Drag into your agent's chat") } }
-            // The actions open below, so that what's under the pointer stays where it is.
-            if model.open {
-                Divider().padding(.horizontal, 8)
-                VStack(spacing: 0) {
-                    ForEach(model.actions) { a in
-                        Button(action: a.run) {
-                            HStack(spacing: 9) {
-                                Image(systemName: a.symbol).font(.system(size: 12, weight: .medium)).frame(width: 18)
-                                Text(a.title)
-                                Spacer(minLength: 20)
-                                Keycap(a.keys)
-                            }
-                        }
-                        .buttonStyle(RowButton())
-                    }
-                }
-            }
-        }
-        .padding(.horizontal, 6).padding(.vertical, model.open ? 6 : 3).frame(width: model.open ? 280 : nil)
-    }
-}
-
-/// How far the speech model is, for someone who has already said something.
-struct WaitingForSpeech: View {
-    private var cohere: CohereModel { .shared }
-
-    var body: some View {
-        HStack(spacing: 8) {
-            if case .downloading(let part, _) = cohere.state {
-                ProgressRing(part: part).frame(width: 14, height: 14)
-                Text("Waiting for speech model · \(Int(part * 100))%").monospacedDigit()
-            } else {
-                ProgressView().controlSize(.small)
-                Text("Preparing speech model…")
-            }
-        }
-        .font(.system(size: 13, weight: .semibold)).fixedSize()
-    }
-}
-
-/// Drags the files out of the pill.
-private struct DragArea: NSViewRepresentable {
-    let model: BarModel
-
-    func makeNSView(context: Context) -> DragView { DragView(model: model) }
-    func updateNSView(_ view: DragView, context: Context) {}
-
-    final class DragView: NSView, NSDraggingSource {
-        let model: BarModel
-
-        init(model: BarModel) {
-            self.model = model
-            super.init(frame: .zero)
-        }
-
-        required init?(coder: NSCoder) { fatalError() }
-
-        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-        override func mouseDown(with event: NSEvent) {}
-
-        override func mouseDragged(with event: NSEvent) {
-            let start = convert(event.locationInWindow, from: nil)
-            let items: [NSDraggingItem] = model.files().enumerated().map { i, url in
-                let item = NSDraggingItem(pasteboardWriter: url as NSURL), shift = CGFloat(min(i, 4)) * 5
-                let frame = NSRect(x: start.x - 40 + shift, y: start.y - 25 - shift, width: 80, height: 50)
-                item.setDraggingFrame(frame, contents: i == 0 ? model.picture : NSWorkspace.shared.icon(forFile: url.path))
-                return item
-            }
-            if !items.isEmpty { beginDraggingSession(with: items, event: event, source: self) }
-        }
-
-        func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation { .copy }
+        self.place = place
     }
 }
 
@@ -322,6 +121,7 @@ final class FloatingBar {
     var onProblem: (String) -> Void = { _ in }
 
     var elapsed: () -> TimeInterval = { 0 }
+    var pointer: () -> NSPoint = { NSEvent.mouseLocation }
     /// The loudest sample since the level was last drawn.
     private var peak: Float = 0
     private var micLevel = MicLevel()
@@ -331,12 +131,15 @@ final class FloatingBar {
 
     /// When the pointer was last on the result.
     private var lastSeen = Date()
+    private var linger: TimeInterval = 20
+    private var fading = false
     /// Where the pointer was when the result appeared. If it was there by chance, or from
     /// clicking Stop, that must not open it, as it would take shortcuts like ⌘C from the app in front.
     private var resting: NSPoint?
 
-    init(screen: NSScreen, voiceNote: Bool = false, onDraw: @escaping () -> Void = {}, onClear: @escaping () -> Void = {}, onStop: @escaping () -> Void) {
-        model = BarModel(showsClear: Settings.shared.inkFadeSeconds == 0, voiceNote: voiceNote)
+    init(screen: NSScreen, voiceNote: Bool = false, place: BarPlace = Settings.shared.barPlace,
+         onDraw: @escaping () -> Void = {}, onClear: @escaping () -> Void = {}, onStop: @escaping () -> Void) {
+        model = BarModel(showsClear: Settings.shared.inkFadeSeconds == 0, voiceNote: voiceNote, place: place)
         model.onDraw = onDraw
         model.onClear = onClear
         model.onStop = onStop
@@ -344,12 +147,23 @@ final class FloatingBar {
         panel.isMovableByWindowBackground = true
         // Large enough for every shape. What's outside the glass lets clicks through.
         let vf = screen.visibleFrame, size = NSSize(width: 520, height: 330)
-        panel.setFrame(NSRect(x: vf.midX - size.width / 2, y: vf.maxY - size.height + Look.margin - 10, width: size.width, height: size.height), display: false)
+        let y = place == .top ? vf.maxY - size.height + Look.margin - 10 : vf.minY - Look.margin + 10
+        panel.setFrame(NSRect(x: vf.midX - size.width / 2, y: y, width: size.width, height: size.height), display: false)
     }
 
     func show() {
-        if !Settings.shared.isInvisible { panel.orderFrontRegardless() }
-        follow(NSEvent.mouseLocation)
+        if !Settings.shared.isInvisible {
+            let model = model, panel = panel
+            model.shown = false
+            panel.alphaValue = 0
+            panel.orderFrontRegardless()
+            panel.contentView?.layoutSubtreeIfNeeded()
+            Task { @MainActor in
+                model.shown = true
+                NSAnimationContext.runAnimationGroup { $0.duration = 0.16; panel.animator().alphaValue = 1 }
+            }
+        }
+        follow(pointer())
         // Often enough to take a click right after the pointer arrives.
         timer = .onMain(every: 1.0 / 30) { [weak self] in self?.tick() }
     }
@@ -358,7 +172,7 @@ final class FloatingBar {
     func heard(_ level: Float) { peak = max(peak, level) }
 
     private func tick() {
-        follow(NSEvent.mouseLocation)
+        follow(pointer())
         ticks += 1
         guard model.phase == .recording, ticks % 3 == 0 else { return }
         let e = Int(elapsed())
@@ -375,6 +189,34 @@ final class FloatingBar {
 
     /// The recording has stopped, and its files are being made.
     func finish() { model.phase = .finishing }
+
+    func step(_ step: BarModel.Step) {
+        if model.step != step { model.step = step }
+    }
+
+    private func stay(pasted: Bool, problem: Bool, note: Bool) -> TimeInterval {
+        switch Settings.shared.resultStay {
+        case .long: 20
+        case .brief: problem ? 6 : pasted ? (note ? 1.8 : 4) : 5
+        case .none: problem ? 6 : pasted ? 0 : 5
+        }
+    }
+
+    private static func isPasted(_ outcome: AutoPaste.Outcome) -> Bool { if case .pasted = outcome { true } else { false } }
+
+    func fade() {
+        guard !fading else { return }
+        fading = true
+        timer?.invalidate()
+        keys.removeAll()
+        model.shown = false
+        let panel = panel
+        NSAnimationContext.runAnimationGroup { $0.duration = 0.2; panel.animator().alphaValue = 0 }
+        after(0.24) { [weak self] in
+            self?.close()
+            self?.onClose()
+        }
+    }
 
     /// The words have to wait until the speech model is there.
     func wait(_ waiting: Bool, onSkip: @escaping () -> Void, onCancel: @escaping () -> Void) {
@@ -395,6 +237,7 @@ final class FloatingBar {
             model.warning = true
             model.detail = "Without your voice"
         }
+        linger = stay(pasted: Self.isPasted(outcome), problem: problem != nil, note: false)
         model.files = { recording.filesToShare() }
 
         let command = UInt32(cmdKey), model = model
@@ -454,8 +297,17 @@ final class FloatingBar {
                 model.detail = "\(words) word\(words == 1 ? "" : "s")"
             }
             if case .needsPermission = outcome { actions.insert(turnOnPasting, at: 0) }
+            linger = stay(pasted: Self.isPasted(outcome), problem: false, note: true)
+            if note.heard != nil, note.heard != note.text {
+                let edited = note.asked != nil
+                actions.insert(.init(symbol: edited ? "arrow.uturn.backward" : "quote.bubble", title: edited ? "Copy the Text as It Was" : "Copy as I Said It", keys: "⌘O", keyCode: kVK_ANSI_O, modifiers: command) {
+                    note.copy(heard: true)
+                    model.title = edited ? "Copied as it was" : "Copied as you said it"
+                }, at: 1)
+            }
         } else {
             model.warning = true
+            linger = stay(pasted: false, problem: true, note: true)
             model.title = problem == nil ? "I didn't hear you" : "Your voice wasn't made into text"
             model.detail = "Nothing was copied"
             if let problem {
@@ -465,9 +317,52 @@ final class FloatingBar {
         showResult(actions)
     }
 
+    func show(_ shot: Screenshot, outcome: AutoPaste.Outcome, asText: Bool) {
+        switch outcome {
+        case .pasted(let app): showPasted(app)
+        case .needsPermission, .copiedOnly:
+            model.title = "Copied. Paste with ⌘V"
+            model.detail = asText ? "As a file path, for a terminal" : "Your screenshot"
+        }
+        linger = stay(pasted: Self.isPasted(outcome), problem: false, note: false)
+        model.files = { [shot.file] }
+        let command = UInt32(cmdKey), model = model
+        var actions: [BarModel.Action] = [
+            .init(symbol: "doc.on.doc", title: "Copy Again", keys: "⌘C", keyCode: kVK_ANSI_C, modifiers: command) {
+                shot.copy(asText: false)
+                model.title = "Copied"
+            },
+            .init(symbol: "text.alignleft", title: "Copy the File Path", keys: "⌘T", keyCode: kVK_ANSI_T, modifiers: command) {
+                shot.copy(asText: true)
+                model.title = "Copied the path"
+            },
+            .init(symbol: "square.and.arrow.down", title: "Save…", keys: "⌘S", keyCode: kVK_ANSI_S, modifiers: command) { [weak self] in
+                self?.dismiss()
+                shot.save()
+            },
+            .init(symbol: "folder", title: "Show in Finder", keys: "⌘R", keyCode: kVK_ANSI_R, modifiers: command) {
+                NSWorkspace.shared.activateFileViewerSelecting([shot.file])
+            },
+            closing,
+        ]
+        if case .needsPermission = outcome { actions.insert(turnOnPasting, at: 0) }
+        showResult(actions)
+        Task { @MainActor in
+            if let small = await shot.thumbnail() { model.picture = NSImage(cgImage: small, size: .zero) }
+        }
+    }
+
+    func say(_ title: String, _ detail: String) {
+        model.warning = true
+        linger = stay(pasted: false, problem: true, note: true)
+        model.title = title
+        model.detail = detail
+        showResult([closing])
+    }
+
     private func showPasted(_ app: String) {
-        model.title = "Pasted into \(app.count > 24 ? app.prefix(24) + "…" : app)"
-        model.detail = "Still on your clipboard"
+        model.title = "Pasted"
+        model.detail = "Into \(app.count > 18 ? app.prefix(18) + "…" : app), and copied"
     }
 
     private var closing: BarModel.Action {
@@ -489,7 +384,8 @@ final class FloatingBar {
         panel.isMovableByWindowBackground = false // dragging takes the files now
         panel.level = .floating
         lastSeen = Date()
-        resting = NSEvent.mouseLocation
+        resting = pointer()
+        if linger == 0 { return fade() }
         moveOnScreen()
         // Once the new texts are laid out, so that they fade in where they belong.
         Task { @MainActor in model.phase = .result }
@@ -499,7 +395,7 @@ final class FloatingBar {
     private func moveOnScreen() {
         guard let vf = (panel.screen ?? NSScreen.main)?.visibleFrame else { return }
         var f = panel.frame
-        f.origin.y = max(f.origin.y, vf.minY)
+        f.origin.y = model.place == .top ? max(f.origin.y, vf.minY) : min(f.origin.y, vf.maxY - f.height)
         f.origin.x = min(max(f.origin.x, vf.minX - f.width / 2 + 170), vf.maxX - f.width / 2 - 170)
         if f != panel.frame { panel.setFrame(f, display: true, animate: !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion) }
     }
@@ -522,9 +418,8 @@ final class FloatingBar {
             if !model.open { setOpen(true) }
         } else if model.open, now.timeIntervalSince(lastSeen) > 0.3, NSEvent.pressedMouseButtons == 0 {
             setOpen(false)
-        } else if now.timeIntervalSince(lastSeen) > 20 {
-            close()
-            onClose()
+        } else if now.timeIntervalSince(lastSeen) > linger {
+            fade()
         }
     }
 
