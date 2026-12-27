@@ -17,6 +17,12 @@ enum PermissionCheck {
         var lines: [String] = [], asked: [String] = [], answer = ""
         delegate.ask = { alert in
             asked.append("\"\(alert.messageText)\" \(alert.informativeText.replacingOccurrences(of: "\n", with: " ")) [\(alert.buttons.map(\.title).joined(separator: " | "))]")
+            if alert.messageText == "The recording stopped early" {
+                let until = Date().addingTimeInterval(0.6)
+                while Date() < until { RunLoop.current.run(mode: .modalPanel, before: until) }
+                let shows = delegate.resultBar?.view.shows
+                asked.append(shows == .result ? "ok   the pill shows the result while this is up" : "FAIL the pill shows \(shows.map { "\($0)" } ?? "nothing") while this is up")
+            }
             let i = alert.buttons.firstIndex { $0.title == answer } ?? alert.buttons.count - 1
             return .init(NSApplication.ModalResponse.alertFirstButtonReturn.rawValue + i)
         }

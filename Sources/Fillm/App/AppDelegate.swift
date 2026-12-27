@@ -26,7 +26,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// It ended before it had really started.
     private var endsAtOnce = false
     /// Checks answer these themselves.
-    var ask: (NSAlert) -> NSApplication.ModalResponse = { $0.runModal() }
+    var ask: (NSAlert) -> NSApplication.ModalResponse = {
+        $0.window.collectionBehavior.formUnion([.canJoinAllSpaces, .fullScreenAuxiliary])
+        return $0.runModal()
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         if isOnDiskImage { return explainMoving() }
@@ -595,10 +598,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         alert.informativeText = error.localizedDescription + (allowed && !declined ? "" : "\n\nScreen Recording is turned off for Fillm in System Settings.")
         alert.addButton(withTitle: "OK")
         if !allowed || declined { alert.addButton(withTitle: "Turn It On…") }
-        NSApp.activate(ignoringOtherApps: true)
-        guard ask(alert) == .alertSecondButtonReturn else { return }
-        // If macOS still tells us it's on, setup would too.
-        if allowed { Permissions.openSettings(.screen) } else { showSetup(.permissions) }
+        onNextTurn { [weak self] in
+            guard let self else { return }
+            NSApp.activate(ignoringOtherApps: true)
+            guard ask(alert) == .alertSecondButtonReturn else { return }
+            // If macOS still tells us it's on, setup would too.
+            if allowed { Permissions.openSettings(.screen) } else { showSetup(.permissions) }
+        }
     }
 
     @objc private func fixPermissions() { showSetup(.permissions) }

@@ -76,6 +76,23 @@ enum PartsCheck {
         let named = listed.filter { !(($0[kCGWindowName as String] as? String) ?? "").isEmpty }.count
         let own = listed.filter { ($0[kCGWindowOwnerPID as String] as? pid_t) == front?.processIdentifier }
         lines.append("     \(listed.count) windows on screen, \(named) with a title that can be read. In front: \(front?.localizedName ?? "nothing") with \(own.count) of them, title read: \(front.map { FrontWatch.title(of: $0.processIdentifier) != nil } ?? false), may capture: \(CGPreflightScreenCaptureAccess())")
+        let pill = BarModel(showsClear: false), bar = BarView(model: pill)
+        func shownDuringAlert() async -> BarModel.Phase {
+            pill.phase = .finishing
+            try? await Task.sleep(for: .milliseconds(100))
+            var seen = BarModel.Phase.recording
+            let alert: @MainActor () -> Void = {
+                let until = Date().addingTimeInterval(0.4)
+                while Date() < until { RunLoop.current.run(mode: .modalPanel, before: until) }
+                seen = bar.shows
+            }
+            pill.phase = .result
+            onNextTurn(alert)
+            try? await Task.sleep(for: .milliseconds(700))
+            return seen
+        }
+        note("the pill shows the result while an alert about it is open", await shownDuringAlert() == .result)
+
         try (lines.joined(separator: "\n") + "\n").write(to: url, atomically: true, encoding: .utf8)
     }
 }

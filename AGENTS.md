@@ -24,7 +24,7 @@ There are no unit tests. Each `scripts/*-check.sh` runs a copy of the app with i
 - `ink-check.sh`: what a drawing is called, and a picture of the ink in `build/ink-check.png`
 - `shot-check.sh`: the screenshot editor with made-up clicks and keys (drawing, notes, undo, the saved picture), and a picture of the result in `build/shot-check.png`. It takes no screenshot and leaves the clipboard alone
 - `films.sh`: short films and stills of the recording bar, drawing, picking an area, the screenshot editor and a voice note, in light and dark, over a made-up window, written to `build/films`. For pull requests and the README. It needs Screen Recording for the copy it runs, and records only its own made-up screen
-- `parts-check.sh`: pausing (with made-up frames, so nothing is recorded), positions when only an area is recorded, and the transcript's lines for apps, pauses and areas
+- `parts-check.sh`: pausing (with made-up frames, so nothing is recorded), positions when only an area is recorded, the transcript's lines for apps, pauses and areas, and that the pill goes on to the result while an alert is open
 - `window-check.sh`: the recording bar in every size and place, drawn to `build/window-check`. It needs `backdrop-light.png` and `backdrop-dark.png` there, and Screen Recording for the copy it runs
 
 Run the ones that touch what you changed. Some briefly show the recording bar on screen. Don't run anything that records, pastes or uses the clipboard on someone's Mac without asking them first, because it can disturb what they're doing.
