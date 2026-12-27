@@ -65,6 +65,7 @@ final class BarView: Flipped {
     private let arrival = Spring([1], duration: 0.3, bounce: 0.24)
     private var watch: Watch?
     private var ready = false
+    private(set) var shows = BarModel.Phase.recording
 
     init(model: BarModel) {
         self.model = model
@@ -100,6 +101,7 @@ final class BarView: Flipped {
 
     private func render() {
         let phase = model.phase
+        shows = phase
         _ = model.open
         for page in pages { page.setActive(page === self.page(phase), animated: ready) }
         retarget()

@@ -115,6 +115,7 @@ final class BarModel {
 final class FloatingBar {
     let panel: FloatingPanel
     let model: BarModel
+    let view: BarView
     /// Called when the result goes away, by itself or with Close.
     var onClose: () -> Void = {}
     /// Explains why the voice is missing.
@@ -143,7 +144,8 @@ final class FloatingBar {
         model.onDraw = onDraw
         model.onClear = onClear
         model.onStop = onStop
-        panel = FloatingPanel(BarView(model: model))
+        view = BarView(model: model)
+        panel = FloatingPanel(view)
         panel.isMovableByWindowBackground = true
         // Large enough for every shape. What's outside the glass lets clicks through.
         let vf = screen.visibleFrame, size = NSSize(width: 520, height: 330)

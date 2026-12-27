@@ -11,6 +11,11 @@ extension Timer {
     }
 }
 
+@MainActor
+func onNextTurn(_ work: @escaping @MainActor () -> Void) {
+    RunLoop.main.perform(inModes: [.common]) { MainActor.assumeIsolated(work) }
+}
+
 /// Does `work` on the main actor after this many seconds.
 @MainActor
 func after(_ seconds: TimeInterval, _ work: @escaping @MainActor () -> Void) {
