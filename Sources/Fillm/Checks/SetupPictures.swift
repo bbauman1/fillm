@@ -127,7 +127,14 @@ enum SetupPictures {
             formal.replacements = [.init(heard: "film", written: "Fillm"), .init(heard: "clawed code", written: "Claude Code")]
             formal.paragraphs = true
             formal.apps = [.init(bundle: "com.apple.MobileSMS", name: "Messages", formality: .texting), .init(bundle: "com.apple.mail", name: "Mail", formality: .polished, paragraphs: true)]
-            for (name, style, height) in [("texting", texting, 580.0), ("custom", custom, 580), ("formal-whole", formal, 1560)] {
+            var steps: [(String, WritingStyle, Double)] = [("texting", texting, 580), ("custom", custom, 580), ("formal-whole", formal, 1560)]
+            for formality in [Formality.casual, .polished, .formal] {
+                var plain = WritingStyle()
+                plain.formality = formality
+                plain.marks = formality.marks
+                steps.append(("\(formality)", plain, 580))
+            }
+            for (name, style, height) in steps {
                 Settings.shared.writingStyle = style
                 let fits = min(height, (NSScreen.main?.visibleFrame.height ?? 900) - 90)
                 try await shoot(ClosableWindow(SettingsTabs(SettingsModel(), pane: .writing, height: fits)), "settings-writing-" + name)
