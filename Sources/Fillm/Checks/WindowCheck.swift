@@ -1,7 +1,6 @@
 import AppKit
 import os
 import ScreenCaptureKit
-import SwiftUI
 
 /// Shows our windows over a made-up screen, takes pictures of them, and tries the buttons:
 /// `open -n "Fillm.app" --args --window-check <folder>`, where the folder has
@@ -40,8 +39,12 @@ enum WindowCheck {
 
             // The bar, from recording to the result
             var pressed: [String] = []
-            let wasFade = Settings.shared.inkFadeSeconds
-            defer { Settings.shared.inkFadeSeconds = wasFade }
+            let wasFade = Settings.shared.inkFadeSeconds, wasStay = Settings.shared.resultStay
+            Settings.shared.resultStay = .long
+            defer {
+                Settings.shared.inkFadeSeconds = wasFade
+                Settings.shared.resultStay = wasStay
+            }
             func makeBar(fade: Double) -> FloatingBar {
                 Settings.shared.inkFadeSeconds = fade
                 let bar = FloatingBar(screen: screen, onDraw: { pressed.append("draw") }, onClear: { pressed.append("clear") }, onStop: { pressed.append("stop") })
@@ -50,7 +53,7 @@ enum WindowCheck {
                 // Not shown with show(), so that the real pointer doesn't matter.
                 bar.panel.orderFrontRegardless()
                 bar.model.seconds = 24
-                bar.model.levels = [0.3, 0.6, 1, 0.7, 0.45]
+                bar.model.levels = [0.25, 0.5, 0.8, 1, 0.65, 0.4, 0.55]
                 return bar
             }
             func press(_ bar: FloatingBar) async throws -> [String] {
@@ -60,6 +63,22 @@ enum WindowCheck {
                 try await Task.sleep(for: .milliseconds(200))
                 return pressed.reduce(into: []) { if $0.last != $1 { $0.append($1) } }
             }
+            if CGPreflightScreenCaptureAccess() {
+                for (name, voice, place) in [("recording", false, BarPlace.top), ("voice-note", true, .top), ("bottom", true, .bottom)] {
+                    let vf = screen.visibleFrame
+                    let seen = NSRect(x: vf.midX - 280, y: place == .top ? vf.maxY - 110 : vf.minY, width: 560, height: 110)
+                    let film = try await Film(windows: [], rect: seen, frame: screenFrame, id: displayID, to: folder.appendingPathComponent("arrives-\(name)-\(mode).mov"))
+                    try await Task.sleep(for: .milliseconds(400))
+                    let arriving = FloatingBar(screen: screen, voiceNote: voice, place: place, onStop: {})
+                    arriving.elapsed = { 3 }
+                    arriving.show()
+                    try await Task.sleep(for: .milliseconds(900))
+                    arriving.fade()
+                    try await Task.sleep(for: .milliseconds(500))
+                    try await film.stop()
+                }
+            }
+            if UserDefaults.standard.bool(forKey: "arrivalOnly") { continue }
             let stays = makeBar(fade: 0)
             try await Task.sleep(for: .milliseconds(300))
             let top = NSRect(x: stays.panel.frame.minX - 20, y: stays.panel.frame.maxY - 90, width: 560, height: 90)
@@ -82,8 +101,8 @@ enum WindowCheck {
             note("\(mode): lets clicks through next to the glass", bar.panel.ignoresMouseEvents || NSEvent.pressedMouseButtons != 0)
 
             let area = NSRect(x: window.minX - 20, y: window.maxY - 290, width: 560, height: 290)
-            let film = try await Film(windows: [CGWindowID(backdrop.windowNumber), id], rect: area, frame: screenFrame, id: displayID,
-                                      to: folder.appendingPathComponent("morph-\(mode)\(BarView.reduced ? "-reduced" : "").mov"))
+            let film = CGPreflightScreenCaptureAccess() ? try await Film(windows: [CGWindowID(backdrop.windowNumber), id], rect: area, frame: screenFrame, id: displayID,
+                                                                          to: folder.appendingPathComponent("morph-\(mode)\(BarView.reduced ? "-reduced" : "").mov")) : nil
             try await Task.sleep(for: .milliseconds(700))
             bar.finish()
             var widths: [Int] = []
@@ -112,7 +131,7 @@ enum WindowCheck {
             bar.follow(far)
             note("\(mode): closes again when the pointer leaves", !bar.model.open)
             try await Task.sleep(for: .milliseconds(700))
-            try await film.stop()
+            try await film?.stop()
             bar.setOpen(true)
             try await Task.sleep(for: .milliseconds(500))
             click(bar.panel, NSPoint(x: window.width / 2, y: window.height - bar.model.frame.maxY + 6 + 15)) // Close is the last action
@@ -123,7 +142,7 @@ enum WindowCheck {
             let voice = FloatingBar(screen: screen, voiceNote: true, onStop: { pressed.append("stop") }), voiceID = CGWindowID(voice.panel.windowNumber)
             voice.panel.orderFrontRegardless()
             voice.model.seconds = 12
-            voice.model.levels = [0.3, 0.6, 1, 0.7, 0.45]
+            voice.model.levels = [0.25, 0.5, 0.8, 1, 0.65, 0.4, 0.55]
             try await Task.sleep(for: .milliseconds(400))
             try await shoot("voice-note", voiceID, top)
             let onlyStop = try await press(voice)
@@ -143,12 +162,51 @@ enum WindowCheck {
             try await Task.sleep(for: .milliseconds(700))
             try await shoot("voice-note-silent", CGWindowID(silent.panel.windowNumber), top)
             silent.close()
+            let told = FloatingBar(screen: screen, voiceNote: true, onStop: {})
+            told.panel.orderFrontRegardless()
+            told.say("Select some text first", "Then say what to change")
+            try await Task.sleep(for: .milliseconds(700))
+            try await shoot("told", CGWindowID(told.panel.windowNumber), top)
+            told.close()
+
+            let pausing = makeBar(fade: 3)
+            pausing.model.onPause = { pressed.append("pause") }
+            pausing.model.canPause = true
+            try await Task.sleep(for: .milliseconds(400))
+            try await shoot("bar-can-pause", CGWindowID(pausing.panel.windowNumber), top)
+            let withPause = try await press(pausing)
+            note("\(mode): with pausing: draw, pause, stop", withPause == ["draw", "pause", "stop"])
+            pausing.model.paused = true
+            try await Task.sleep(for: .milliseconds(500))
+            try await shoot("bar-paused", CGWindowID(pausing.panel.windowNumber), top)
+            pausing.close()
+
+            let picker = AreaPicker(screen: screen)
+            var picked = "nothing"
+            picker.pick { picked = $0 == nil ? "canceled" : "picked" }
+            try await Task.sleep(for: .milliseconds(400))
+            try await shoot("picker", picker.window, screenFrame)
+            picker.cancel()
+            note("\(mode): the picker can be canceled", picked == "canceled")
+            let part = OverlayController(screen: screen)
+            part.record(only: CGRect(x: (screenFrame.width * 0.2).rounded(), y: (screenFrame.height * 0.25).rounded(), width: (screenFrame.width * 0.5).rounded(), height: (screenFrame.height * 0.5).rounded()))
+            part.panel.orderFrontRegardless()
+            try await Task.sleep(for: .milliseconds(300))
+            try await shoot("part", CGWindowID(part.panel.windowNumber), screenFrame)
+            part.panel.orderOut(nil)
 
             // Drawing that stays on
             let drawing = makeBar(fade: 3)
+            try await Task.sleep(for: .milliseconds(400))
+            let draws = CGPreflightScreenCaptureAccess() ? try await Film(windows: [CGWindowID(backdrop.windowNumber), CGWindowID(drawing.panel.windowNumber)], rect: top, frame: screenFrame, id: displayID,
+                                                                           to: folder.appendingPathComponent("draws-\(mode)\(BarView.reduced ? "-reduced" : "").mov")) : nil
+            try await Task.sleep(for: .milliseconds(300))
             drawing.setDrawing(true, stays: true)
-            try await Task.sleep(for: .milliseconds(500))
+            try await Task.sleep(for: .milliseconds(700))
             try await shoot("bar-drawing-stays-on", CGWindowID(drawing.panel.windowNumber), top)
+            drawing.setDrawing(false, stays: false)
+            try await Task.sleep(for: .milliseconds(700))
+            try await draws?.stop()
             drawing.close()
 
             // With one more action, it has to fit as well.
@@ -161,10 +219,68 @@ enum WindowCheck {
             try await shoot("pill-permission", CGWindowID(asking.panel.windowNumber), area)
             asking.close()
 
+            for (name, place) in [("bottom", BarPlace.bottom)] {
+                let other = FloatingBar(screen: screen, place: place, onDraw: { pressed.append("draw") }, onClear: {}, onStop: { pressed.append("stop") })
+                other.elapsed = { 24 }
+                other.panel.orderFrontRegardless()
+                other.model.seconds = 24
+                other.model.levels = [0.25, 0.5, 0.8, 1, 0.65, 0.4, 0.55]
+                let frame = other.panel.frame, otherID = CGWindowID(other.panel.windowNumber)
+                let strip = place == .top ? top : NSRect(x: frame.minX - 20, y: frame.minY, width: 560, height: 90)
+                let whole = place == .top ? area : NSRect(x: frame.minX - 20, y: frame.minY, width: 560, height: 290)
+                func shape() -> NSRect { let f = other.model.frame; return NSRect(x: frame.minX + f.minX, y: frame.maxY - f.maxY, width: f.width, height: f.height) }
+                try await Task.sleep(for: .milliseconds(400))
+                try await shoot("bar-\(name)", otherID, strip)
+                let buttons = try await press(other)
+                note("\(mode), \(name): draw and stop work", buttons == ["draw", "stop"])
+                let recordingShape = shape()
+                if place == .bottom { note("\(mode), \(name): sits at the bottom: \(recordingShape)", abs(recordingShape.minY - screen.visibleFrame.minY - 10) < 2) }
+                other.finish()
+                try await Task.sleep(for: .milliseconds(600))
+                try await shoot("bar-\(name)-transcribing", otherID, strip)
+                other.step(.polishing)
+                try await Task.sleep(for: .milliseconds(600))
+                try await shoot("bar-\(name)-polishing", otherID, strip)
+                other.step(.packing)
+                try await Task.sleep(for: .milliseconds(600))
+                try await shoot("bar-\(name)-packing", otherID, strip)
+                other.model.picture = image
+                other.show(recording, outcome: .pasted(appName: "Claude"), asText: false)
+                try await Task.sleep(for: .milliseconds(800))
+                let small = shape()
+                try await shoot("bar-\(name)-result", otherID, strip)
+                other.setOpen(true)
+                try await Task.sleep(for: .milliseconds(800))
+                let large = shape()
+                if place == .bottom {
+                    note("\(mode), \(name): opens upward: \(large)", large.height > 180 && abs(large.minY - small.minY) < 1 && frame.contains(large))
+                } else {
+                    note("\(mode), \(name): opens downward: \(large)", large.height > 180 && abs(large.maxY - small.maxY) < 1 && frame.contains(large))
+                }
+                try await shoot("bar-\(name)-open", otherID, whole)
+                other.close()
+            }
+            let goes = makeBar(fade: 3)
+            var gone = false
+            goes.onClose = { gone = true }
+            Settings.shared.resultStay = .none
+            goes.finish()
+            goes.show(recording, outcome: .pasted(appName: "Claude"), asText: false)
+            try await Task.sleep(for: .milliseconds(600))
+            note("\(mode): goes away at once after pasting, if that's wanted", gone && !goes.panel.isVisible)
+            let waits = makeBar(fade: 3)
+            waits.finish()
+            waits.show(recording, outcome: .copiedOnly, asText: false)
+            try await Task.sleep(for: .milliseconds(600))
+            note("\(mode): but stays if you have to paste yourself", waits.panel.isVisible && waits.model.phase == .result)
+            waits.close()
+            Settings.shared.resultStay = .long
+
             // Ink, with made-up mouse and Control input
             checkInk(note, mode, screen)
             checkDoubleTap(note, mode, screen)
 
+            if UserDefaults.standard.bool(forKey: "noMenu") { continue }
             // The menu
             let menu = NSMenu()
             delegate.menuNeedsUpdate(menu)
@@ -199,17 +315,49 @@ enum WindowCheck {
 
     /// Only the given windows are in the picture.
     nonisolated private static func picture(_ ids: [CGWindowID], _ rect: NSRect, frame: NSRect, id: CGDirectDisplayID, _ url: URL) async throws {
-        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
-        let windows = content.windows.filter { ids.contains($0.windowID) }
-        guard windows.count == ids.count,
-              let display = content.displays.first(where: { $0.displayID == id }) else { throw CocoaError(.featureUnsupported) }
-        let r = rect.intersection(frame), config = SCStreamConfiguration()
-        config.sourceRect = CGRect(x: r.minX - frame.minX, y: frame.maxY - r.maxY, width: r.width, height: r.height)
+        try await Shots.take(ids, rect, frame: frame, id: id, to: url)
+    }
+}
+
+enum Shots {
+    static func take(_ ids: [CGWindowID], _ rect: NSRect, frame: NSRect, id: CGDirectDisplayID, to url: URL) async throws {
+        let r = rect.intersection(frame), source = CGRect(x: r.minX - frame.minX, y: frame.maxY - r.maxY, width: r.width, height: r.height)
+        guard CGPreflightScreenCaptureAccess() else {
+            let request: [String: Any] = ["windows": ids.map(Int.init), "display": Int(id), "out": url.path, "x": source.minX, "y": source.minY, "w": source.width, "h": source.height]
+            try? FileManager.default.removeItem(at: url)
+            try JSONSerialization.data(withJSONObject: request).write(to: url.appendingPathExtension("request"), options: .atomic)
+            for _ in 0..<150 {
+                if FileManager.default.fileExists(atPath: url.path) { return }
+                try await Task.sleep(for: .milliseconds(40))
+            }
+            throw CocoaError(.featureUnsupported)
+        }
+        let config = SCStreamConfiguration()
+        config.sourceRect = source
         config.width = Int(r.width * 2)
         config.height = Int(r.height * 2)
         config.showsCursor = false
-        let image = try await SCScreenshotManager.captureImage(contentFilter: SCContentFilter(display: display, including: windows), configuration: config)
-        try NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?.write(to: url)
+        var problem: any Error = CocoaError(.featureUnsupported)
+        for attempt in 0..<4 {
+            if attempt > 0 { try await Task.sleep(for: .milliseconds(500)) }
+            do {
+                let (_, display, windows) = try await find(ids, on: id)
+                let image = try await SCScreenshotManager.captureImage(contentFilter: SCContentFilter(display: display, including: windows), configuration: config)
+                try NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?.write(to: url)
+                return
+            } catch { problem = error }
+        }
+        throw problem
+    }
+
+    static func find(_ ids: [CGWindowID], on id: CGDirectDisplayID) async throws -> (SCShareableContent, SCDisplay, [SCWindow]) {
+        for attempt in 0..<16 {
+            if attempt > 0 { try await Task.sleep(for: .milliseconds(250)) }
+            guard let content = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true) else { continue }
+            let windows = content.windows.filter { ids.contains($0.windowID) }
+            if windows.count == ids.count, let display = content.displays.first(where: { $0.displayID == id }) { return (content, display, windows) }
+        }
+        throw CocoaError(.featureUnsupported)
     }
 }
 
@@ -313,20 +461,22 @@ private func checkDoubleTap(_ note: (String, Bool) -> Void, _ mode: String, _ sc
 }
 
 /// A 60 fps film of some windows.
-private final class Film: NSObject, SCRecordingOutputDelegate {
+final class Film: NSObject, SCRecordingOutputDelegate {
     private var stream: SCStream!
 
     init(windows ids: [CGWindowID], rect r: NSRect, frame: NSRect, id: CGDirectDisplayID, to url: URL) async throws {
         super.init()
-        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
-        guard let display = content.displays.first(where: { $0.displayID == id }) else { throw CocoaError(.featureUnsupported) }
+        let (content, display, found) = try await Shots.find(ids, on: id)
         let config = SCStreamConfiguration()
         config.sourceRect = CGRect(x: r.minX - frame.minX, y: frame.maxY - r.maxY, width: r.width, height: r.height)
         config.width = Int(r.width * 2)
         config.height = Int(r.height * 2)
         config.minimumFrameInterval = CMTime(value: 1, timescale: 60)
         config.showsCursor = false
-        stream = SCStream(filter: SCContentFilter(display: display, including: content.windows.filter { ids.contains($0.windowID) }), configuration: config, delegate: nil)
+        let own = content.applications.filter { $0.processID == ProcessInfo.processInfo.processIdentifier }
+        let filter = ids.isEmpty ? SCContentFilter(display: display, including: own, exceptingWindows: [])
+            : SCContentFilter(display: display, including: found)
+        stream = SCStream(filter: filter, configuration: config, delegate: nil)
         try? FileManager.default.removeItem(at: url)
         let output = SCRecordingOutputConfiguration()
         output.outputURL = url

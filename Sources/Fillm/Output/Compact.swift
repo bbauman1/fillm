@@ -322,7 +322,9 @@ extension Transcript {
         }
         for (i, e) in events.enumerated() {
             switch e.kind {
-            case let .mark(n, b, end): lines.append((e.time, 0, "MARK \(n), drawn until \(Output.stamp(end)): \(percent(b))\(see(.mark(n)))"))
+            case let .mark(n, b, end):
+                let what = e.shape.map { shape in shape.tip.map { " (arrow to \(Output.pct($0)))" } ?? " (\(shape.kind.rawValue))" } ?? ""
+                lines.append((e.time, 0, "MARK \(n)\(what), drawn until \(Output.stamp(end)): \(percent(b))\(see(.mark(n)))"))
             case let .click(p, count): lines.append((e.time, 0, "CLICK\(count > 1 ? " ×\(count)" : "") at \(Output.pct(p))\(see(.click(i)))"))
             case .clearInk: lines.append((e.time, 0, "INK CLEARED"))
             }
@@ -330,7 +332,11 @@ extension Transcript {
         for (i, m) in motions.enumerated() {
             lines.append((m.start, 1, "CHANGE\(m.click != nil ? " after click" : m.isHover ? " while hovering" : "") (\(String(format: "%.1f", m.end - m.before))s\(pictures.undone.contains(.motion(i)) ? ", then back to how it was" : "")): \(percent(m.bounds))\(see(.motion(i)))"))
         }
+        for f in fronts { lines.append((f.time, -1, "APP: \(f.text)")) }
+        for p in pauses { lines.append((p.time, 3, p.text)) }
         lines.sort { ($0.0, $0.1) < ($1.0, $1.1) }
+        let apps = fronts.isEmpty ? "" : " APP is the app in front and the title of its window, each time that changes."
+        let only = part.map { " I recorded only \($0), not the whole screen: \"the screen\" here means that part." } ?? ""
 
         var files = ""
         for (i, name) in fileNames.enumerated() {
@@ -347,7 +353,7 @@ extension Transcript {
 
         I recorded my screen while talking, clicking and drawing. Look at the pictures before you act: "this" and "here" mean what my cursor (yellow ring) is on. A red pulse is a click. Red ink is a mark I drew, with its number in a badge.
 
-        Pictures are numbered #1, #2… in order of time, and lines below point to them with →. Each is headed with its time. A picture is either the whole screen, made smaller, or a close-up at full size. CHANGE is something that moved or changed on screen, shown before, during and after. If the picture before it already shows the "before", that is left out. A line that points to an earlier picture means the screen looked like that again.\(limit) Positions are percentages of the screen from its top left.
+        Pictures are numbered #1, #2… in order of time, and lines below point to them with →. Each is headed with its time. A picture is either the whole screen, made smaller, or a close-up at full size. CHANGE is something that moved or changed on screen, shown before, during and after. If the picture before it already shows the "before", that is left out. A line that points to an earlier picture means the screen looked like that again.\(limit)\(apps)\(only) Positions are percentages of the screen from its top left.
 
         \(place)\(files)\(videoName.map { "- \($0): the whole recording\(folder == nil ? "" : Self.videoHint)\n" } ?? "")
         ## Timeline

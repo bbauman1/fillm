@@ -74,12 +74,17 @@ final class Shortcuts {
     static var shared = Shortcuts()
 
     enum Action: String, CaseIterable, Sendable {
-        case record, voiceNote, draw, clear
+        case record, area, screenshot, pause, voiceNote, edit, pasteAgain, draw, clear
 
         var title: String {
             switch self {
             case .record: return "Start and stop recording"
+            case .area: return "Record a window or an area"
+            case .screenshot: return "Take a screenshot to draw on"
+            case .pause: return "Pause and resume recording"
             case .voiceNote: return "Start and stop a voice note"
+            case .edit: return "Change selected text by voice"
+            case .pasteAgain: return "Paste the last one again"
             case .draw: return "Turn drawing on or off"
             case .clear: return "Clear drawings"
             }
@@ -91,7 +96,12 @@ final class Shortcuts {
         var combination: Shortcut {
             let key = switch self {
             case .record: kVK_ANSI_R
+            case .area: kVK_ANSI_A
+            case .screenshot: kVK_ANSI_4
+            case .pause: kVK_ANSI_P
             case .voiceNote: kVK_ANSI_V
+            case .edit: kVK_ANSI_E
+            case .pasteAgain: kVK_ANSI_L
             case .draw: kVK_ANSI_D
             case .clear: kVK_ANSI_C
             }

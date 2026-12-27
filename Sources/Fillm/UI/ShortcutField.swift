@@ -1,33 +1,6 @@
 import AppKit
 import Carbon
 import Observation
-import SwiftUI
-
-/// Shows a shortcut. Click it and press another one, esc to keep it, or delete to have none.
-struct ShortcutField: View {
-    let action: Shortcuts.Action
-    private var shortcuts: Shortcuts { .shared }
-    @State private var typing = ShortcutTyping()
-
-    var body: some View {
-        VStack(alignment: .trailing, spacing: 4) {
-            Button { typing.isOn ? typing.stop() : typing.start(action) } label: {
-                Text(typing.isOn ? typing.held.isEmpty ? "Press keys…" : typing.held : shortcuts.set[action]?.label ?? "None")
-                    .font(.system(size: 12, weight: .medium, design: .rounded)).monospacedDigit()
-                    .foregroundStyle(typing.isOn || shortcuts.set[action] == nil ? .secondary : .primary)
-                    .frame(width: 104, height: 22)
-                    .background(.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(typing.isOn ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary.opacity(0.12)), lineWidth: typing.isOn ? 2 : 0.5))
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .help("Click, then press the new shortcut. Esc keeps this one, delete removes it.")
-            .accessibilityLabel("\(action.title): \(shortcuts.set[action]?.label ?? "none")").accessibilityHint("Press to change it")
-            if let no = typing.objection { Text(no).font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true) }
-        }
-        .onDisappear { typing.stop() }
-    }
-}
 
 /// Listens for a new shortcut. Fillm's own are off until then.
 @MainActor @Observable

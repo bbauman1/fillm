@@ -62,7 +62,7 @@ enum Output {
         let fm = FileManager.default
         guard let items = try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: [.creationDateKey]) else { return }
         let cutoff = Date().addingTimeInterval(-Double(days) * 24 * 3600)
-        for item in items where item.lastPathComponent.hasPrefix("feedback-") || item.lastPathComponent.hasPrefix("voice-") {
+        for item in items where item.lastPathComponent.hasPrefix("feedback-") || item.lastPathComponent.hasPrefix("voice-") || item.lastPathComponent.hasPrefix(Screenshot.prefix) {
             let created = (try? item.resourceValues(forKeys: [.creationDateKey]).creationDate) ?? .distantFuture
             if created < cutoff { try? fm.removeItem(at: item) }
         }

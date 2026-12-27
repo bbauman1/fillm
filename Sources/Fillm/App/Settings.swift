@@ -39,6 +39,24 @@ enum QualityPreset: String, CaseIterable, Sendable {
     }
 }
 
+enum BarPlace: String, CaseIterable, Sendable {
+    case top, bottom
+
+    var title: String { self == .top ? "Top of the screen" : "Bottom of the screen" }
+}
+
+enum ResultStay: String, CaseIterable, Sendable {
+    case none, brief, long
+
+    var title: String {
+        switch self {
+        case .none: "Goes away at once"
+        case .brief: "Stays for a moment"
+        case .long: "Stays for 20 seconds"
+        }
+    }
+}
+
 /// What's chosen in Settings, and what the app remembers. Read and written from any thread,
 /// which `UserDefaults` allows, though it isn't marked that way.
 final class Settings: @unchecked Sendable {
@@ -74,6 +92,31 @@ final class Settings: @unchecked Sendable {
     var drawKey: DrawModifier {
         get { DrawModifier(rawValue: d.string(forKey: "drawKey") ?? "") ?? .control }
         set { d.set(newValue.rawValue, forKey: "drawKey") }
+    }
+
+    var writingStyle: WritingStyle {
+        get { d.data(forKey: "writingStyle").flatMap { try? JSONDecoder().decode(WritingStyle.self, from: $0) } ?? WritingStyle() }
+        set { d.set(try? JSONEncoder().encode(newValue), forKey: "writingStyle") }
+    }
+
+    var microphone: String? {
+        get { d.string(forKey: "microphone") }
+        set { d.set(newValue, forKey: "microphone") }
+    }
+
+    var microphoneName: String? {
+        get { d.string(forKey: "microphoneName") }
+        set { d.set(newValue, forKey: "microphoneName") }
+    }
+
+    var barPlace: BarPlace {
+        get { BarPlace(rawValue: d.string(forKey: "barPlace") ?? "") ?? .top }
+        set { d.set(newValue.rawValue, forKey: "barPlace") }
+    }
+
+    var resultStay: ResultStay {
+        get { ResultStay(rawValue: d.string(forKey: "resultStay") ?? "") ?? .brief }
+        set { d.set(newValue.rawValue, forKey: "resultStay") }
     }
 
     /// If true, music is paused and the speakers are muted while recording.

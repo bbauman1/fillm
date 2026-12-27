@@ -38,6 +38,9 @@ actor Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
     private struct Progress {
         var start: CMTime?
         var heard = false
+        var pausedAt: CMTime?
+        var resumedAt: CMTime?
+        var skipped = CMTime.zero
     }
 
     private nonisolated let queue = DispatchSerialQueue(label: "fillm.samples", qos: .userInteractive)
@@ -46,7 +49,7 @@ actor Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
     private nonisolated let listeners = Mutex(Listeners())
     private nonisolated let progress = Mutex(Progress())
 
-    private var source: (filter: SCContentFilter, width: Double, height: Double)?
+    private var source: (filter: SCContentFilter, width: Double, height: Double, area: CGRect?)?
     private var stream: SCStream?
     private var writer: AVAssetWriter?
     private var videoInput: AVAssetWriterInput?
@@ -80,27 +83,46 @@ actor Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
 
     /// Seconds since the first video frame, on the same clock as the video.
     nonisolated var elapsed: TimeInterval {
-        guard let start = progress.withLock({ $0.start }) else { return 0 }
-        return max(0, CMClockGetTime(CMClockGetHostTimeClock()).seconds - start.seconds)
+        let now = progress.withLock { $0 }
+        guard let start = now.start else { return 0 }
+        return max(0, ((now.pausedAt ?? CMClockGetTime(CMClockGetHostTimeClock())) - start - now.skipped).seconds)
+    }
+
+    nonisolated var isPaused: Bool { progress.withLock { $0.pausedAt != nil } }
+
+    nonisolated func setPaused(_ paused: Bool) {
+        let now = CMClockGetTime(CMClockGetHostTimeClock())
+        progress.withLock {
+            guard $0.start != nil else { return }
+            if paused, $0.pausedAt == nil {
+                $0.pausedAt = now
+            } else if !paused, let since = $0.pausedAt {
+                $0.skipped = $0.skipped + (now - since)
+                $0.pausedAt = nil
+                $0.resumedAt = now
+            }
+        }
     }
 
     /// Finds the display with this ID to record, or else the first one. `overlay` is the window with
     /// the cursor ring and the ink, the only floating one of ours that's in the video.
     /// This is where macOS asks for Screen Recording, so it can take as long as the answer does.
-    func find(display id: CGDirectDisplayID?, overlay: CGWindowID) async throws {
+    func find(display id: CGDirectDisplayID?, overlay: CGWindowID, area: CGRect? = nil) async throws {
         let content = try await CaptureFilter.content(waitingFor: overlay)
         guard let display = content.displays.first(where: { $0.displayID == id }) ?? content.displays.first else {
             throw RecorderError.writer("No display found to record.")
         }
         // SCDisplay width/height are in points, which is "1x". Retina pixels are
         // wasted on an agent, so we never go above 1x and cap the long edge.
-        source = (CaptureFilter.make(display: display, content: content, overlay: overlay), Double(display.width), Double(display.height))
+        let part = area.map { $0.intersection(CGRect(x: 0, y: 0, width: display.width, height: display.height)) }.flatMap { $0.width >= 16 && $0.height >= 16 ? $0 : nil }
+        source = (CaptureFilter.make(display: display, content: content, overlay: overlay), Double(part?.width ?? CGFloat(display.width)), Double(part?.height ?? CGFloat(display.height)), part)
     }
 
     /// Records what `find` found.
     func start(to url: URL, preset: QualityPreset, microphone: Bool) async throws {
         guard let source else { throw RecorderError.writer("No display found to record.") }
         let config = try makeWriter(w: source.width, h: source.height, to: url, preset: preset, microphone: microphone)
+        if let area = source.area { config.sourceRect = area }
         let stream = SCStream(filter: source.filter, configuration: config, delegate: self)
         try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue)
         if microphone { try stream.addStreamOutput(self, type: .microphone, sampleHandlerQueue: queue) }
@@ -126,6 +148,7 @@ actor Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
         config.colorSpaceName = CGColorSpace.sRGB
         config.capturesAudio = false
         config.captureMicrophone = microphone
+        if microphone, let wanted = Microphones.preferred { config.microphoneCaptureDeviceID = wanted.uniqueID }
 
         let writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
         writer.shouldOptimizeForNetworkUse = true // moov atom first: faster upload handling
@@ -230,7 +253,8 @@ actor Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
             writer?.cancelWriting()
             return nil
         }
-        let end = CMClockGetTime(CMClockGetHostTimeClock())
+        let state = progress.withLock { $0 }
+        let end = (state.pausedAt ?? CMClockGetTime(CMClockGetHostTimeClock())) - state.skipped
         // ScreenCaptureKit only sends frames when the screen changes. Repeat the
         // last frame at the end so the video runs as long as the narration.
         if let last = lastVideoBuffer, (end - last.presentationTimeStamp).seconds > 0.05, videoInput.isReadyForMoreMediaData {
@@ -261,8 +285,26 @@ actor Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
         assumeIsolated { $0.handle(buffer, type) }
     }
 
-    private func handle(_ sampleBuffer: CMSampleBuffer, _ type: SCStreamOutputType) {
-        guard !finished, sampleBuffer.isValid, let writer, writer.status == .writing else { return }
+    private static func moved(_ buffer: CMSampleBuffer, back skipped: CMTime) -> CMSampleBuffer? {
+        var count: CMItemCount = 0
+        guard CMSampleBufferGetSampleTimingInfoArray(buffer, entryCount: 0, arrayToFill: nil, entriesNeededOut: &count) == noErr, count > 0 else { return nil }
+        var timing = [CMSampleTimingInfo](repeating: CMSampleTimingInfo(), count: count)
+        guard CMSampleBufferGetSampleTimingInfoArray(buffer, entryCount: count, arrayToFill: &timing, entriesNeededOut: &count) == noErr else { return nil }
+        for i in timing.indices {
+            timing[i].presentationTimeStamp = timing[i].presentationTimeStamp - skipped
+            if timing[i].decodeTimeStamp.isValid { timing[i].decodeTimeStamp = timing[i].decodeTimeStamp - skipped }
+        }
+        var copy: CMSampleBuffer?
+        guard CMSampleBufferCreateCopyWithNewTiming(allocator: nil, sampleBuffer: buffer, sampleTimingEntryCount: count, sampleTimingArray: &timing, sampleBufferOut: &copy) == noErr else { return nil }
+        return copy
+    }
+
+    private func handle(_ arrived: CMSampleBuffer, _ type: SCStreamOutputType) {
+        guard !finished, arrived.isValid, let writer, writer.status == .writing else { return }
+        let state = progress.withLock { $0 }
+        if state.pausedAt != nil { return }
+        if let resumed = state.resumedAt, arrived.presentationTimeStamp < resumed { return }
+        guard let sampleBuffer = state.skipped == .zero ? arrived : Self.moved(arrived, back: state.skipped) else { return }
 
         switch type {
         case .screen:

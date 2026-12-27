@@ -1,6 +1,5 @@
 import AppKit
 import AVFoundation
-import SwiftUI
 
 /// Records while the speech model is still being downloaded, without showing a window, pasting, or touching
 /// your clipboard or settings: scripts/waiting-check.sh
@@ -150,18 +149,18 @@ enum WaitingCheck {
                 let model = BarModel(showsClear: false, voiceNote: isNote)
                 model.phase = .finishing
                 model.waiting = true
-                try await draw(NSHostingView(rootView: BarView(model: model)), NSSize(width: 520, height: 90), folder.appendingPathComponent("bar-\(name)\(isNote ? "-note" : "").png"))
+                try await draw(BarView(model: model), NSSize(width: 520, height: 90), folder.appendingPathComponent("bar-\(name)\(isNote ? "-note" : "").png"))
                 note("the bar fits while \(name)\(isNote ? ", voice note" : ""): \(Int(model.frame.width)) wide", model.frame.width > 100 && model.frame.width < 500)
             }
             let model = SetupModel(step: .record, live: false)
             model.guide = .done
-            try await draw(NSHostingView(rootView: SetupView(model: model)), NSSize(width: 500, height: 560), folder.appendingPathComponent("setup-done-\(name).png"))
+            try await draw(SetupView(model: model), NSSize(width: 500, height: 560), folder.appendingPathComponent("setup-done-\(name).png"))
         }
 
         for (name, guide) in [("draw", SetupModel.Guide.draw), ("stop", .stop)] {
             let model = SetupModel(step: .record, live: false)
             model.guide = guide
-            try await draw(NSHostingView(rootView: CornerGuide(model: model)), NSSize(width: 430, height: 180), folder.appendingPathComponent("corner-\(name).png"))
+            try await draw(CornerGuide(model: model), NSSize(width: 430, height: 180), folder.appendingPathComponent("corner-\(name).png"))
         }
 
         // The real download, from a part of the files

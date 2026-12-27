@@ -13,6 +13,11 @@ final class RecordingSession {
     private var abandoned = false
     private let recorder = Recorder()
     private let transcriber = LiveTranscriber()
+    private let front = FrontWatch()
+    private let area: CGRect?
+    private let part: String?
+    private var pauses: [Pause] = []
+    private var pausedSince: Date?
     let overlay: OverlayController
     /// Stays up after the recording has stopped, to show the result. Whoever stops it closes the bar.
     private(set) var bar: FloatingBar!
@@ -45,17 +50,23 @@ final class RecordingSession {
     var onWait: (() -> Void)?
 
     /// Pass false for `microphone` to record without sound.
-    init(microphone: Bool) {
+    init(microphone: Bool, only picked: AreaPicker.Choice? = nil) {
         self.microphone = microphone
         permissions = Permissions.now
         let mouse = NSEvent.mouseLocation
-        screen = NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) } ?? NSScreen.main ?? NSScreen.screens[0]
+        screen = picked?.screen ?? NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) } ?? NSScreen.main ?? NSScreen.screens[0]
+        area = picked?.area
+        part = picked?.name
         overlay = OverlayController(screen: screen)
+        if let area { overlay.record(only: area) }
         bar = FloatingBar(screen: screen,
                            onDraw: { [weak self] in self?.toggleDraw() },
                            onClear: { [weak self] in self?.clearInk() },
                            onStop: { [weak self] in self?.onStopRequested?() })
         bar.model.silent = !microphone
+        bar.model.onPause = { [weak self] in self?.togglePause() }
+        bar.model.canPause = true
+        front.clock = { [recorder] in recorder.elapsed }
 
         let recorder = self.recorder
         overlay.clock = { recorder.elapsed }
@@ -97,7 +108,10 @@ final class RecordingSession {
 
         do {
             // Before there's a folder, as macOS may ask for Screen Recording here and never get an answer.
-            if Self.pretend == nil { try await recorder.find(display: screen.displayID, overlay: CGWindowID(overlay.panel.windowNumber)) }
+            if Self.pretend == nil {
+                let part = area.map { CGRect(x: $0.minX, y: screen.frame.height - $0.maxY, width: $0.width, height: $0.height) }
+                try await recorder.find(display: screen.displayID, overlay: CGWindowID(overlay.panel.windowNumber), area: part)
+            }
             let (folder, stem) = try Output.newRecordingFolder()
             (self.folder, self.stem) = (folder, stem)
             let url = folder.appendingPathComponent("\(stem).mp4"), sound = microphone && Self.voice == nil
@@ -107,6 +121,7 @@ final class RecordingSession {
                 try await recorder.start(to: url, preset: Settings.shared.quality, microphone: sound)
             }
             if let voice = Self.voice { SpeechCheck.play(voice, into: transcriber, clock: { [recorder] in recorder.elapsed }) }
+            if Self.pretend == nil { front.start() }
         } catch {
             if !abandoned { closeAll() }
             removeFolder()
@@ -125,7 +140,24 @@ final class RecordingSession {
         removeFolder()
     }
 
+    var isPaused: Bool { pausedSince != nil }
+
+    func togglePause() {
+        guard recorder.elapsed > 0 || isPaused else { return }
+        if let since = pausedSince {
+            pauses.append(Pause(time: recorder.elapsed, length: Date().timeIntervalSince(since)))
+            pausedSince = nil
+        } else {
+            pausedSince = Date()
+        }
+        recorder.setPaused(isPaused)
+        overlay.setPaused(isPaused)
+        front.isPaused = isPaused
+        bar.model.paused = isPaused
+    }
+
     private func closeAll() {
+        front.stop()
         overlay.close()
         bar.close()
         AudioSilencer.shared.end()
@@ -138,10 +170,15 @@ final class RecordingSession {
 
     var hasMark: Bool { events.contains { if case .mark = $0.kind { return true } else { return false } } }
 
-    func toggleDraw() { overlay.toggleDrawMode() }
+    func toggleDraw() { if !isPaused { overlay.toggleDrawMode() } }
     func clearInk() { overlay.clearInk() }
 
     func stop() async -> Recording? {
+        if let since = pausedSince {
+            pauses.append(Pause(time: recorder.elapsed, length: Date().timeIntervalSince(since)))
+            pausedSince = nil
+        }
+        front.stop()
         bar.finish()
         // A mark's frame is taken 0.2s after the stroke ends, so make sure that got recorded.
         let lastMarkEnd = events.compactMap { e -> TimeInterval? in
@@ -160,7 +197,13 @@ final class RecordingSession {
             return await MotionDetector.find(in: output.url, duration: output.duration, screen: output.size, events: events,
                                              cursorSamples: cursorSamples, inkFade: inkFade)
         }
-        let (speech, note) = await words()
+        let style = Settings.shared.writingStyle
+        let (heard, note) = await words()
+        let speech = heard.compactMap { line -> SpeechSegment? in
+            var line = line
+            line.text = style.forRecording(line.text)
+            return line.text.isEmpty ? nil : line
+        }
         if isCanceled {
             _ = await motionTask.value
             removeFolder()
@@ -173,7 +216,7 @@ final class RecordingSession {
             return nil
         }
 
-        let transcript = Transcript(duration: output.duration,
+        var transcript = Transcript(duration: output.duration,
                                     size: output.size,
                                     fps: output.fps,
                                     recordedAt: Date(),
@@ -182,6 +225,8 @@ final class RecordingSession {
                                     cursorSamples: cursorSamples,
                                     transcriptionNote: note,
                                     speechNote: speech.isEmpty ? nil : transcriber.note)
+        (transcript.fronts, transcript.pauses, transcript.part) = (front.seen.filter { $0.time <= output.duration }, pauses, part)
+        bar.step(.packing)
         let motions = await motionTask.value
         EventLog(transcript, motions: motions, inkFade: inkFade).write(to: folder.appendingPathComponent("\(stem)-events.json"))
         return await Output.make(transcript, motions: motions, video: output.url, folder: folder, stem: stem)

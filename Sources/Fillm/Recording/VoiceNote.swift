@@ -1,11 +1,14 @@
 import AppKit
 import AVFoundation
+import Carbon
 
 /// Only what you said, without a picture of anything.
 struct VoiceNote: Codable, Sendable {
     var recordedAt: Date
     var duration: TimeInterval
     var text: String
+    var heard: String?
+    var asked: String?
 
     func write(to folder: URL) {
         let encoder = JSONEncoder(), file = folder.appendingPathComponent(folder.lastPathComponent)
@@ -23,9 +26,9 @@ struct VoiceNote: Codable, Sendable {
     }
 
     @MainActor
-    func copy(to pb: NSPasteboard = Output.pasteboard) {
+    func copy(heard original: Bool = false, to pb: NSPasteboard = Output.pasteboard) {
         pb.prepareForNewContents(with: .currentHostOnly)
-        pb.setString(text, forType: .string)
+        pb.setString(original ? heard ?? text : text, forType: .string)
     }
 
     /// One paragraph, as a line break could send a message. Chinese and Japanese have no spaces between sentences.
@@ -50,6 +53,11 @@ final class VoiceNoteSession {
     private(set) var bar: FloatingBar!
     private var folder: URL?
     private let began = Date()
+    private let esc = HotKeyCenter.Group()
+    private let style = Settings.shared.writingStyle
+    private let selection: String?
+    private(set) var failure: (title: String, detail: String)?
+    var isEdit: Bool { selection != nil }
     /// The text, once it's stopped.
     var file: URL? { folder.map { $0.appendingPathComponent("\($0.lastPathComponent).txt") } }
 
@@ -63,8 +71,10 @@ final class VoiceNoteSession {
 
     /// Called by the Stop button, or if the microphone is gone.
     var onStopRequested: (() -> Void)?
+    var onDiscardRequested: (() -> Void)?
 
-    init() {
+    init(editing selection: String? = nil) {
+        self.selection = selection
         let mouse = NSEvent.mouseLocation, microphone = self.microphone, transcriber = self.transcriber
         let screen = NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) } ?? NSScreen.main ?? NSScreen.screens[0]
         bar = FloatingBar(screen: screen, voiceNote: true, onStop: { [weak self] in self?.onStopRequested?() })
@@ -88,13 +98,16 @@ final class VoiceNoteSession {
             throw error
         }
         Task { [transcriber] in await transcriber.prepare() }
+        if style.rewrite || isEdit { Task { await Rewriter.warmUp() } }
         if Settings.shared.silenceAudio { AudioSilencer.shared.begin() }
+        esc.register(keyCode: kVK_Escape, modifiers: 0) { [weak self] in self?.onDiscardRequested?() }
         bar.show()
     }
 
     /// It was started by accident.
     func discard() {
-        bar.close()
+        esc.removeAll()
+        bar.fade()
         AudioSilencer.shared.end()
         if let folder { try? FileManager.default.removeItem(at: folder) }
         Task { [microphone, transcriber] in
@@ -109,20 +122,42 @@ final class VoiceNoteSession {
     }
 
     /// The note, or why there's no text if it wasn't because nothing was said.
-    func stop() async -> (note: VoiceNote?, problem: String?) {
-        let duration = bar.elapsed()
+    func stop(for app: String? = nil) async -> (note: VoiceNote?, problem: String?) {
+        let duration = bar.elapsed(), style = style.used(in: app)
+        esc.removeAll()
         bar.finish()
         await microphone.stop()
         AudioSilencer.shared.end()
         let (speech, problem) = await transcriber.words(heard: microphone.gotSound || Self.voice != nil, length: duration) { [weak self] waiting in
             self?.bar.wait(waiting, onSkip: {}, onCancel: { self?.cancelWaiting() })
         }
-        let text = VoiceNote.join(speech.map(\.text))
+        let heard = VoiceNote.join(speech.map(\.text))
+        if let selection {
+            let asked = WritingStyle.neat(heard)
+            guard !isCanceled, !asked.isEmpty, let folder else {
+                if let folder { try? FileManager.default.removeItem(at: folder) }
+                return (nil, problem)
+            }
+            bar.step(.editing)
+            guard let changed = await Rewriter.edit(selection, as: asked), !isCanceled else {
+                try? FileManager.default.removeItem(at: folder)
+                failure = ("Couldn't change the text", "Nothing was pasted")
+                return (nil, nil)
+            }
+            let note = VoiceNote(recordedAt: Date(), duration: duration, text: changed, heard: selection, asked: asked)
+            note.write(to: folder)
+            return (note, nil)
+        }
+        var text = style.apply(to: heard)
+        if !isCanceled, !text.isEmpty, style.rewrite, Rewriter.isReady {
+            bar.step(.polishing)
+            if let better = await Rewriter.rewrite(style.tidy(heard), style: style) { text = style.format(better) }
+        }
         guard !isCanceled, !text.isEmpty, let folder else {
             if let folder { try? FileManager.default.removeItem(at: folder) }
             return (nil, problem)
         }
-        let note = VoiceNote(recordedAt: Date(), duration: duration, text: text)
+        let note = VoiceNote(recordedAt: Date(), duration: duration, text: text, heard: heard == text ? nil : heard)
         note.write(to: folder)
         return (note, nil)
     }

@@ -11,10 +11,11 @@ enum RecordingLibrary {
         let words: String
         /// Set if it's a voice note, which has no video.
         var note: VoiceNote?
+        var shot: Screenshot?
         var stem: String { folder.lastPathComponent }
         var video: URL { folder.appendingPathComponent("\(stem).mp4") }
         /// What to open, or show in Finder.
-        var file: URL { note == nil ? video : folder.appendingPathComponent("\(stem).txt") }
+        var file: URL { shot?.file ?? (note == nil ? video : folder.appendingPathComponent("\(stem).txt")) }
 
         /// Like "1:57 PM  I noticed this menu bar… (0:51)"
         var title: String {
@@ -22,6 +23,7 @@ enum RecordingLibrary {
             f.timeStyle = .short
             f.dateStyle = Calendar.current.isDateInToday(recordedAt) ? .none : .medium
             f.doesRelativeDateFormatting = true
+            if shot != nil { return "\(f.string(from: recordedAt))  Screenshot" }
             let d = Int(duration.rounded())
             return "\(f.string(from: recordedAt))  \(note == nil ? "" : "Voice note: ")\(words) (\(d / 60):\(String(format: "%02d", d % 60)))"
         }
@@ -34,7 +36,7 @@ enum RecordingLibrary {
     /// Newest first. Skips recordings that aren't finished.
     static func recent(_ limit: Int = 10, in root: URL = Output.cacheRoot) -> [Item] {
         if let samples { return samples }
-        let names = ((try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? []).filter { $0.hasPrefix("feedback-") || $0.hasPrefix("voice-") }
+        let names = ((try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? []).filter { $0.hasPrefix("feedback-") || $0.hasPrefix("voice-") || $0.hasPrefix(Screenshot.prefix) }
         var items: [Item] = []
         for name in names.sorted(by: { $0.drop { $0 != "-" } > $1.drop { $0 != "-" } }) {
             if items.count == limit { break }
@@ -49,6 +51,9 @@ enum RecordingLibrary {
 
     private static func item(_ folder: URL) -> Item? {
         let stem = folder.lastPathComponent
+        if let shot = Screenshot.read(from: folder) {
+            return Item(folder: folder, recordedAt: shot.recordedAt, duration: 0, words: "Screenshot", shot: shot)
+        }
         if let note = VoiceNote.read(from: folder) {
             return Item(folder: folder, recordedAt: note.recordedAt, duration: note.duration, words: short(note.text), note: note)
         }
@@ -59,7 +64,10 @@ enum RecordingLibrary {
         return Item(folder: folder, recordedAt: log.recordedAt, duration: log.duration, words: spoken.isEmpty ? "No narration" : short(spoken))
     }
 
-    private static func short(_ text: String) -> String { text.count > 36 ? text.prefix(36).trimmingCharacters(in: .whitespaces) + "…" : text }
+    private static func short(_ all: String) -> String {
+        let text = all.swapping(#"\s+"#, with: " ")
+        return text.count > 36 ? text.prefix(36).trimmingCharacters(in: .whitespaces) + "…" : text
+    }
 
     /// Makes the files to share again from the video and its events.
     @concurrent

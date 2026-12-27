@@ -22,8 +22,8 @@ enum AutoPaste {
 
     /// Call after the files are on the clipboard. With `onlyIfInFront`, it doesn't pull you back
     /// from another app, for when it took a while.
-    static func paste(into target: NSRunningApplication?, onlyIfInFront: Bool = false) async -> Outcome {
-        guard Settings.shared.autoPaste else { return .copiedOnly }
+    static func paste(into target: NSRunningApplication?, onlyIfInFront: Bool = false, always: Bool = false) async -> Outcome {
+        guard always || Settings.shared.autoPaste else { return .copiedOnly }
         // Checked every time, as it can be turned off while the app runs.
         guard Permissions.canPaste else {
             // The button to turn it on is in the bar once a day. It's always in Settings.
@@ -39,20 +39,25 @@ enum AutoPaste {
             target.activate()
         }
         try? await Task.sleep(for: .milliseconds(150))
+        guard await press(kVK_ANSI_V, in: target) else { return .copiedOnly }
+        return .pasted(appName: target.localizedName ?? "the app")
+    }
+
+    static func press(_ key: Int, in target: NSRunningApplication) async -> Bool {
         // The stop shortcut's own ⌥⇧ would turn ⌘V into another shortcut.
         for _ in 0..<20 where !NSEvent.modifierFlags.isDisjoint(with: [.command, .option, .shift, .control]) {
             try? await Task.sleep(for: .milliseconds(50))
         }
         // Never paste into a different app than the one that was in front.
         guard isFrontmost(target), NSEvent.modifierFlags.isDisjoint(with: [.command, .option, .shift, .control]),
-              let down = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_ANSI_V), keyDown: true),
-              let up = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_ANSI_V), keyDown: false)
-        else { return .copiedOnly }
+              let down = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(key), keyDown: true),
+              let up = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(key), keyDown: false)
+        else { return false }
         down.flags = .maskCommand
         up.flags = .maskCommand
         down.post(tap: .cghidEventTap)
         up.post(tap: .cghidEventTap)
-        return .pasted(appName: target.localizedName ?? "the app")
+        return true
     }
 
     /// Whether there's a text field to paste into. Some apps don't tell, so then it's no.
