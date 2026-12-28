@@ -11,6 +11,19 @@ extension Timer {
     }
 }
 
+struct Laps: Sendable {
+    private var last = Date()
+    private var all: [String] = []
+
+    mutating func lap(_ name: String) {
+        let now = Date()
+        all.append("\(name) \(Int((now.timeIntervalSince(last) * 1000).rounded())) ms")
+        last = now
+    }
+
+    var text: String { all.joined(separator: ", ") }
+}
+
 @MainActor
 func onNextTurn(_ work: @escaping @MainActor () -> Void) {
     RunLoop.main.perform(inModes: [.common]) { MainActor.assumeIsolated(work) }

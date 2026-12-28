@@ -32,6 +32,7 @@ let checks: [String: @MainActor (URL) async throws -> Void] = [
     "--ink-check": { try InkCheck.run(writingTo: $0) },
     "--shot-check": { try await ShotCheck.run(writingTo: $0) },
     "--parts-check": { try await PartsCheck.run(writingTo: $0) },
+    "--speed-check": { try await SpeedCheck.run(writingTo: $0) },
     "--films": { try await Films.run(in: $0) },
 ]
 if arguments.count >= 3, let check = checks[arguments[1]] {

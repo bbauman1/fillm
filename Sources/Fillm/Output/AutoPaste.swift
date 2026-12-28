@@ -37,8 +37,8 @@ enum AutoPaste {
         if !isFrontmost(target) {
             if onlyIfInFront { return .copiedOnly }
             target.activate()
+            try? await Task.sleep(for: .milliseconds(150))
         }
-        try? await Task.sleep(for: .milliseconds(150))
         guard await press(kVK_ANSI_V, in: target) else { return .copiedOnly }
         return .pasted(appName: target.localizedName ?? "the app")
     }

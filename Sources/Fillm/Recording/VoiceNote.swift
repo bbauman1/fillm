@@ -57,6 +57,7 @@ final class VoiceNoteSession {
     private let style = Settings.shared.writingStyle
     private let selection: String?
     private(set) var failure: (title: String, detail: String)?
+    var laps = Laps()
     var isEdit: Bool { selection != nil }
     /// The text, once it's stopped.
     var file: URL? { folder.map { $0.appendingPathComponent("\($0.lastPathComponent).txt") } }
@@ -126,11 +127,14 @@ final class VoiceNoteSession {
         let duration = bar.elapsed(), style = style.used(in: app)
         esc.removeAll()
         bar.finish()
+        laps = Laps()
         await microphone.stop()
+        laps.lap("microphone")
         AudioSilencer.shared.end()
         let (speech, problem) = await transcriber.words(heard: microphone.gotSound || Self.voice != nil, length: duration) { [weak self] waiting in
             self?.bar.wait(waiting, onSkip: {}, onCancel: { self?.cancelWaiting() })
         }
+        laps.lap("words")
         let heard = VoiceNote.join(speech.map(\.text))
         if let selection {
             let asked = WritingStyle.neat(heard)
@@ -139,7 +143,9 @@ final class VoiceNoteSession {
                 return (nil, problem)
             }
             bar.step(.editing)
-            guard let changed = await Rewriter.edit(selection, as: asked), !isCanceled else {
+            let changed = await Rewriter.edit(selection, as: asked)
+            laps.lap("change")
+            guard let changed, !isCanceled else {
                 try? FileManager.default.removeItem(at: folder)
                 failure = ("Couldn't change the text", "Nothing was pasted")
                 return (nil, nil)
@@ -152,6 +158,7 @@ final class VoiceNoteSession {
         if !isCanceled, !text.isEmpty, style.rewrite, Rewriter.isReady {
             bar.step(.polishing)
             if let better = await Rewriter.rewrite(style.tidy(heard), style: style) { text = style.format(better) }
+            laps.lap("rewrite")
         }
         guard !isCanceled, !text.isEmpty, let folder else {
             if let folder { try? FileManager.default.removeItem(at: folder) }

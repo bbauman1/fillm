@@ -3,6 +3,8 @@ import FoundationModels
 import os
 
 enum Rewriter {
+    private static let model = SystemLanguageModel(guardrails: .permissiveContentTransformations)
+
     static var isReady: Bool {
         if case .available = SystemLanguageModel.default.availability { true } else { false }
     }
@@ -51,7 +53,7 @@ enum Rewriter {
 
     @concurrent static func warmUp() async {
         guard isReady else { return }
-        LanguageModelSession(instructions: instructions(for: WritingStyle())).prewarm()
+        LanguageModelSession(model: model, instructions: instructions(for: WritingStyle())).prewarm()
     }
 
     @concurrent static func rewrite(_ text: String, style: WritingStyle) async -> String? {
@@ -88,7 +90,7 @@ enum Rewriter {
     @concurrent private static func answer(to prompt: String, instructions: String, within limit: Double, temperature: Double) async -> String? {
         await withTaskGroup(of: String?.self) { group -> String? in
             group.addTask {
-                let session = LanguageModelSession(instructions: instructions)
+                let session = LanguageModelSession(model: model, instructions: instructions)
                 do {
                     return try await session.respond(to: prompt, options: GenerationOptions(temperature: temperature)).content
                 } catch {
