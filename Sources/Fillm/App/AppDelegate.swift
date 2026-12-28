@@ -365,8 +365,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 asText = Settings.shared.pasteStyle.usesText(for: target?.bundleIdentifier)
                 Output.copyToClipboard(recording, asText: asText, limit: PasteStyle.maxFiles(for: target?.bundleIdentifier))
                 if mayPaste { outcome = await AutoPaste.paste(into: target, onlyIfInFront: s.waited) }
+                s.laps.lap("paste")
                 if asText, case .pasted = outcome, Settings.shared.pasteStyle == .automatic { restoreFiles(of: recording) }
             }
+            appLog.notice("recording done: \(s.laps.text, privacy: .public)")
             session = nil
             updateIcon()
             busy = false
@@ -495,7 +497,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if let note {
                 note.copy()
                 outcome = await AutoPaste.paste(into: target, onlyIfInFront: v.waited || v.isEdit, always: v.isEdit)
+                v.laps.lap("paste")
             }
+            appLog.notice("voice note done: \(v.laps.text, privacy: .public)")
             voiceNote = nil
             updateIcon()
             busy = false

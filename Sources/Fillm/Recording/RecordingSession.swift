@@ -34,6 +34,7 @@ final class RecordingSession {
     var waited: Bool { transcriber.waited }
     /// Why there are no words, if it wasn't because nothing was said.
     private(set) var transcriptionProblem: String?
+    var laps = Laps()
 
     /// For checks: what to do in place of capturing the screen.
     static var pretend: Pretend?
@@ -188,7 +189,9 @@ final class RecordingSession {
             try? await Task.sleep(for: .milliseconds(350))
         }
         overlay.close()
+        laps = Laps()
         let output = await recorder.stop()
+        laps.lap("video")
         AudioSilencer.shared.end()
         // Look for motion while the transcript is being finished.
         let events = self.events, cursorSamples = overlay.cursorSamples, inkFade = overlay.view.fadeAfter
@@ -199,6 +202,7 @@ final class RecordingSession {
         }
         let style = Settings.shared.writingStyle
         let (heard, note) = await words()
+        laps.lap("words")
         let speech = heard.compactMap { line -> SpeechSegment? in
             var line = line
             line.text = style.forRecording(line.text)
@@ -228,8 +232,11 @@ final class RecordingSession {
         (transcript.fronts, transcript.pauses, transcript.part) = (front.seen.filter { $0.time <= output.duration }, pauses, part)
         bar.step(.packing)
         let motions = await motionTask.value
+        laps.lap("motion")
         EventLog(transcript, motions: motions, inkFade: inkFade).write(to: folder.appendingPathComponent("\(stem)-events.json"))
-        return await Output.make(transcript, motions: motions, video: output.url, folder: folder, stem: stem)
+        let made = await Output.make(transcript, motions: motions, video: output.url, folder: folder, stem: stem)
+        laps.lap("pictures")
+        return made
     }
 
     /// Goes on without the words, if it's waiting for the speech model.

@@ -16,6 +16,16 @@ struct SpeechCutter {
     /// The level that a tenth of the frames are above.
     private var loud: Float { levels.sorted()[min(levels.count - 1, levels.count * 9 / 10)] }
 
+    var level: Float { levels.last ?? -100 }
+    var pauseLevel: Float { loud - 12 }
+    var quiet: Int { levels.isEmpty ? 0 : levels.reversed().prefix { [pauseLevel] in $0 < pauseLevel }.count }
+    var sound: (voice: Float, floor: Float) { (loud, levels.sorted()[levels.count / 20]) }
+
+    mutating func cut(_ frames: Int, _ sound: (voice: Float, floor: Float)) {
+        (voice, floor) = sound
+        levels.removeFirst(min(frames, levels.count))
+    }
+
     var restIsSpoken: Bool {
         guard levels.count >= 2, loud > -50 else { return false }
         // A bit of noise after the last word would become a word.
@@ -31,17 +41,14 @@ struct SpeechCutter {
         let n = levels.count
         guard n >= shortest else { return nil }
         let cut: Int
-        if levels.suffix(5).max()! < loud - 12 {
+        if levels.suffix(5).max()! < pauseLevel {
             cut = n - 2
         } else if n >= longest {
             let quiet = { [levels] (i: Int) in levels[i...(i + 2)].reduce(0, +) }
             cut = ((n - 80)..<(n - 3)).min { quiet($0) < quiet($1) }! + 1
         } else { return nil }
         let spoken = restIsSpoken
-        if spoken {
-            voice = loud
-            floor = levels.sorted()[n / 20]
-        }
+        if spoken { (voice, floor) = sound }
         levels.removeFirst(cut)
         return (cut, spoken)
     }

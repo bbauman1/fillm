@@ -25,6 +25,12 @@ final class CohereBackend: TranscriberBackend {
         var lost = false
     }
     private struct Loaded: Sendable { let pipeline: CoherePipeline, models: CoherePipeline.LoadedModels }
+    private struct Early {
+        let count: Int
+        let limit: Float
+        let sound: (voice: Float, floor: Float)
+        let task: Task<Result, Never>
+    }
 
     private struct State {
         var converter = AudioConverterBox(outputFormat: SpeechSound.format)
@@ -38,9 +44,18 @@ final class CohereBackend: TranscriberBackend {
         var last: Task<[Result], Never>?
         var gaveUp = false
         var note: String?
+        var early: Early?
+        var busy = 0
+        var slow = false
     }
 
     private let state = Mutex(State())
+    private static let guessing = Mutex(true)
+
+    static var guesses: Bool {
+        get { guessing.withLock { $0 } }
+        set { guessing.withLock { $0 = newValue } }
+    }
 
     var note: String? { state.withLock { $0.note } }
 
@@ -88,29 +103,57 @@ final class CohereBackend: TranscriberBackend {
             while s.samples.count - s.seen >= SpeechCutter.frame {
                 let frame = s.samples[s.seen..<(s.seen + SpeechCutter.frame)]
                 s.seen += SpeechCutter.frame
-                if let cut = s.cutter.feed(frame) { take(cut.frames * SpeechCutter.frame, spoken: cut.spoken, from: &s) }
+                if let cut = s.cutter.feed(frame) { take(cut.frames * SpeechCutter.frame, spoken: cut.spoken, from: &s) } else { guess(&s) }
             }
         }
+    }
+
+    private func guess(_ s: inout State) {
+        if let early = s.early {
+            if s.cutter.level >= early.limit { s.early = nil }
+            return
+        }
+        guard Self.guesses, !s.slow, s.busy == 0, s.model != nil, s.cutter.quiet >= 3, s.cutter.restIsSpoken, let began = s.start else { return }
+        let piece = Piece(start: began, samples: Array(s.samples[..<s.seen])), last = s.last
+        s.busy += 1
+        let task = Task.detached(priority: .userInitiated) { [weak self] in
+            let results = await last?.value ?? []
+            guard let self else { return Result() }
+            defer { state.withLock { $0.busy -= 1 } }
+            return await transcribe(piece, after: results.last)
+        }
+        s.early = Early(count: s.seen, limit: s.cutter.pauseLevel, sound: s.cutter.sound, task: task)
     }
 
     /// The first `count` samples are a piece.
     private func take(_ count: Int, spoken: Bool, from s: inout State) {
         guard let began = s.start else { return }
-        if spoken {
+        if let early = s.early, early.count <= count {
+            let before = s.last, guessed = early.task
+            s.last = Task.detached(priority: .userInitiated) { await (before?.value ?? []) + [guessed.value] }
+            s.early = nil
+        } else if spoken {
             let piece = Piece(start: began, samples: Array(s.samples[..<count])), before = s.last
+            s.busy += 1
             s.last = Task.detached(priority: .userInitiated) { [weak self] in
                 var results = await before?.value ?? []
                 guard let self else { return results }
+                defer { state.withLock { $0.busy -= 1 } }
                 results.append(await transcribe(piece, after: results.last))
                 return results
             }
         }
+        s.early = nil
         s.samples.removeFirst(count)
         s.seen -= count
         s.start = began + Double(count) / SpeechSound.rate
     }
 
     private func cutRest(_ s: inout State) {
+        if let early = s.early {
+            take(early.count, spoken: true, from: &s)
+            s.cutter.cut(early.count / SpeechCutter.frame, early.sound)
+        }
         take(s.samples.count, spoken: s.cutter.restIsSpoken, from: &s)
         s.samples = []
         s.seen = 0
@@ -120,7 +163,8 @@ final class CohereBackend: TranscriberBackend {
 
     private func transcribe(_ piece: Piece, after previous: Result?) async -> Result {
         do {
-            let loaded = try await loaded()
+            let loaded = try await loaded(), began = Date()
+            defer { if Date().timeIntervalSince(began) > 1 { state.withLock { $0.slow = true } } }
             // It can't tell the language of a word or two, so then it's the one before.
             let known = piece.seconds < 4 ? previous.flatMap { $0.apple || $0.doubtful ? nil : $0.language }.flatMap(CohereAsrConfig.Language.init(rawValue:)) : nil
             let x = try await loaded.pipeline.transcribeLong(audio: piece.samples, models: loaded.models, language: known, transcriptMode: .verbatim,
