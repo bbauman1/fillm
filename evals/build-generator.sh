@@ -14,4 +14,7 @@ for f in Sources/Fillm/**/*.swift; do
 done
 cp evals/generator/*.swift $package/Sources/Fillm
 swift build -c release --package-path $package
-cp "$(swift build -c release --package-path $package --show-bin-path)/Fillm" build/generate
+products="$(swift build -c release --package-path $package --show-bin-path)"
+cp "$products/Fillm" build/generate
+install_name_tool -add_rpath "$products" build/generate
+codesign --force --sign - build/generate
