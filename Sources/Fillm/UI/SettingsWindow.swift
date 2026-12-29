@@ -133,6 +133,19 @@ final class ClosableWindow: NSWindow {
             performClose(nil)
             return true
         }
+        if event.type == .keyDown, let editor = firstResponder as? NSTextView, editor.isFieldEditor {
+            let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
+            switch (flags, event.charactersIgnoringModifiers?.lowercased()) {
+            case (.command, "a"): editor.selectAll(nil)
+            case (.command, "c"): editor.copy(nil)
+            case (.command, "x"): editor.cut(nil)
+            case (.command, "v"): editor.paste(nil)
+            case (.command, "z"): editor.undoManager?.undo()
+            case ([.command, .shift], "z"): editor.undoManager?.redo()
+            default: return super.performKeyEquivalent(with: event)
+            }
+            return true
+        }
         return super.performKeyEquivalent(with: event)
     }
 

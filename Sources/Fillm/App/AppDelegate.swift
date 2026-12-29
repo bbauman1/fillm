@@ -401,11 +401,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let target = AutoPaste.currentTarget()
         busy = true
         Task { @MainActor in
-            let selection = await Selection.text(in: target)
+            let selection = await Selection.read(in: target)
             busy = false
             guard session == nil, voiceNote == nil else { return }
             guard let selection else { return tell("Select some text first", "Then say what to change") }
-            guard selection.split(whereSeparator: \.isWhitespace).count <= Rewriter.longestEdit else { return tell("That's too much text", "Select up to \(Rewriter.longestEdit) words") }
+            guard selection.text.split(whereSeparator: \.isWhitespace).count <= Rewriter.longestEdit else { return tell("That's too much text", "Select up to \(Rewriter.longestEdit) words") }
             startVoiceNote(editing: selection)
         }
     }
@@ -459,7 +459,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     /// Never looks at the screen, so it doesn't need Screen Recording.
-    private func startVoiceNote(editing selection: String? = nil) {
+    private func startVoiceNote(editing selection: Selection? = nil) {
         let permissions = Permissions.now
         if permissions.microphone == .notDetermined {
             if Permissions.pretended != nil { return Permissions.turnOn(.microphone) }
@@ -490,7 +490,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard let v = voiceNote, !busy else { return }
         busy = true
         updateIcon(finishing: true)
-        let target = AutoPaste.currentTarget()
+        let target = v.pasteTarget(inFront: AutoPaste.currentTarget())
         Task { @MainActor in
             let (note, problem) = await v.stop(for: target?.bundleIdentifier)
             var outcome = AutoPaste.Outcome.copiedOnly
