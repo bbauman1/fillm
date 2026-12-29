@@ -11,6 +11,7 @@ struct Recording: Sendable {
     /// All the pictures in one PDF, if there are too many for some apps.
     let pdfURL: URL?
     let duration: TimeInterval
+    var prompt: RecordingPrompt?
     /// Builds the transcript. Pass the video's file name if the video goes along with it.
     let makeTranscript: @Sendable (_ videoName: String?, _ pictures: Pictures) -> String
 
@@ -70,7 +71,7 @@ enum Output {
         }
     }
 
-    /// Copies either all the files or, if one is missing, the text with paths. Never leaves
+    /// Copies either all the files or, if one is missing, the transcript. Never leaves
     /// the clipboard empty or with only some of the files. Not for Universal Clipboard, which
     /// would offer it to your other devices.
     @MainActor
@@ -83,7 +84,7 @@ enum Output {
             }
             NSLog("Fillm: could not copy the files, copying text instead")
         }
-        let text = recording.textWithPaths
+        let text = asText ? recording.textWithPaths : recording.makeTranscript(nil, .attached)
         pb.prepareForNewContents(with: .currentHostOnly)
         pb.setString(text, forType: .string)
     }
@@ -91,9 +92,16 @@ enum Output {
     /// Makes the files to share in the style that's set.
     @concurrent
     static func make(_ transcript: Transcript, motions: [Motion], video: URL, folder: URL, stem: String) async -> Recording {
-        Settings.shared.fullSizePictures
-            ? await package(transcript, motions: motions, video: video, folder: folder, stem: stem)
-            : await compact(transcript, motions: motions, video: video, folder: folder, stem: stem)
+        let style = Settings.shared.promptStyle
+        let recording = Settings.shared.fullSizePictures
+            ? await package(transcript, motions: motions, video: video, folder: folder, stem: stem, promptStyle: style)
+            : await compact(transcript, motions: motions, video: video, folder: folder, stem: stem, promptStyle: style)
+        if recording.prompt != nil {
+            // Smart references must work even when no file export is requested.
+            try? recording.makeTranscript(video.lastPathComponent, .attached)
+                .write(to: recording.transcriptURL, atomically: true, encoding: .utf8)
+        }
+        return recording
     }
 
     // MARK: Transcript
@@ -130,7 +138,7 @@ enum Output {
     /// Turns a finished recording into the files to share: the transcript plus small pictures of what matters.
     @concurrent
     static func compact(_ transcript: Transcript, motions: [Motion], video: URL, folder: URL, stem: String,
-                        options: Compact.Options = Compact.Options()) async -> Recording {
+                        options: Compact.Options = Compact.Options(), promptStyle: PromptStyle = .detailed) async -> Recording {
         var transcript = transcript
         (transcript.events, transcript.motions) = Keyframes.collapseClicks(transcript.events, motions: Motion.joiningHovers(motions, speech: transcript.speech))
         let pictures = await Compact.make(transcript, video: video, options: options)
@@ -143,8 +151,13 @@ enum Output {
         let pdf = folder.appendingPathComponent("\(stem)-pictures.pdf")
         // Leaves room for the transcript and the video.
         let hasPDF = images.count + 2 > PasteStyle.fewestFiles && Compact.writePDF(pictures.images, to: pdf)
+        let moments = zip(pictures.frames, pictures.sheetOf).enumerated().compactMap { i, item -> RecordingPrompt.Picture? in
+            guard images.indices.contains(item.1) else { return nil }
+            return .init(frame: item.0, file: images[item.1], label: "#\(i + 1)")
+        }
+        let prompt = promptStyle == .detailed ? nil : RecordingPrompt(transcript, pictures: moments, style: promptStyle)
         return Recording(folder: folder, videoURL: video, transcriptURL: folder.appendingPathComponent("\(stem)-transcript.md"),
-                         frameURLs: images, pdfURL: hasPDF ? pdf : nil, duration: transcript.duration) { [transcript] videoName, place in
+                         frameURLs: images, pdfURL: hasPDF ? pdf : nil, duration: transcript.duration, prompt: prompt) { [transcript] videoName, place in
             transcript.compactText(pictures, fileNames: place == .pdf ? names.indices.map { "\(pdf.lastPathComponent), page \($0 + 1)" } : names,
                                    folder: place == .inFolder ? folder : nil, videoName: videoName)
         }
@@ -154,7 +167,7 @@ enum Output {
     /// one PDF if there are many.
     @concurrent
     static func package(_ transcript: Transcript, motions: [Motion], video: URL, folder: URL, stem: String,
-                        maxSeparateImages: Int = Keyframes.maxSeparateImages) async -> Recording {
+                        maxSeparateImages: Int = Keyframes.maxSeparateImages, promptStyle: PromptStyle = .detailed) async -> Recording {
         var transcript = transcript
         (transcript.events, transcript.motions) = Keyframes.collapseClicks(transcript.events, motions: Motion.joiningHovers(motions, speech: transcript.speech))
         let stills = await Keyframes.make(events: transcript.events, speech: transcript.speech,
@@ -191,12 +204,28 @@ enum Output {
             for m in still.frame.moments { refs[m.id] = names[i] }
         }
         for (id, i) in stills.nearest { refs[id] = "\(names[i]) (nearest)" }
+        // A full-size storyboard has no separate files. Reuse its JPEGs for the
+        // selected attachments without seeking through the movie a second time.
+        var prompt: RecordingPrompt?
+        if promptStyle != .detailed {
+            let moments = stills.frames.enumerated().map { i, still in
+                let url = pageCount == nil ? urls[i] : folder.appendingPathComponent("\(stem)-moment-\(i + 1).jpg")
+                return RecordingPrompt.Picture(frame: still.frame, file: url, label: url.lastPathComponent)
+            }
+            let made = RecordingPrompt(transcript, pictures: moments, style: promptStyle)
+            if pageCount != nil {
+                for (i, moment) in moments.enumerated() where made.images.contains(moment.file) {
+                    try? stills.frames[i].jpeg.write(to: moment.file, options: .atomic)
+                }
+            }
+            prompt = made
+        }
         return Recording(folder: folder,
                          videoURL: video,
                          transcriptURL: folder.appendingPathComponent("\(stem)-transcript.md"),
                          frameURLs: urls,
                          pdfURL: nil,
-                         duration: transcript.duration) { [transcript, refs, style] videoName, place in
+                         duration: transcript.duration, prompt: prompt) { [transcript, refs, style] videoName, place in
             (place == .inFolder ? "The files named below are in \(folder.path). Open them before you act.\n\n" : "")
                 + transcript.text(videoName: videoName, refs: refs, style: style)
         }

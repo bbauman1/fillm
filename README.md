@@ -1,6 +1,6 @@
 # Fillm
 
-Show your coding agent what's wrong instead of typing it out. Fillm is a tiny macOS menu bar app: press a shortcut, talk, point and draw on the screen, and press it again. Your agent gets a timestamped transcript and small pictures of the moments that matter, pasted right into Claude, Codex, Cursor, ChatGPT or your terminal.
+Show your coding agent what's wrong instead of typing it out. Fillm is a tiny macOS menu bar app: press a shortcut, talk, point and draw on the screen, and press it again. Fillm turns your words into an editable prompt and picks pictures of the moments you pointed out.
 
 Everything happens on your Mac. Nothing is uploaded, and there's no account.
 
@@ -10,7 +10,7 @@ https://github.com/user-attachments/assets/ffea1619-fdee-4048-9ae7-0ce57fd792a0
 
 ## Using it
 
-- **⌥⇧R** start / stop. Stopping copies a timestamped transcript and small pictures of the key moments to the clipboard. They are also pasted into the app you were in, or you can drag the files from the little pill that pops up. The recording bar turns into it when you stop, shows what it's doing (transcribing, polishing, picking the moments), and goes away by itself a few seconds after pasting. Point at it to keep it and for more: copy again (⌘C), copy as text (⌘T), save (⌘S), show in Finder (⌘R), close (esc). These shortcuts only work while the pointer is on it.
+- **⌥⇧R** starts and stops a screen recording. When you stop, Fillm copies your feedback and can paste it into the app you were using. Hover over the result pill to keep it open. Use **⌘C** to copy the prompt, **⌘I** for its attachments, **⌘T** for the full transcript with local paths, **⌘S** to save, **⌘R** to show in Finder or **Esc** to close. Drag the pill to share the full set of files.
 - **⌥⇧A** records one window or an area instead of the whole screen. Drag an area, click a window, or click the desktop for the whole screen after all; Esc cancels. What's outside is dimmed while you record and isn't in the video, and positions in the transcript are of that part. The area stays where it is if the window moves.
 - **⌥⇧4** takes a screenshot to draw on. Drag an area or click a window, like for a recording. Then drag to draw (rough shapes become neat ones here too) and click, or just start typing, to add a note; a note can be dragged, and clicking it changes it. **↩** or the green button copies the picture and pastes it into the app you were in, **⌘C** only copies it, **⌘Z** takes the last thing back, and **Esc** cancels. A terminal gets the path of the file instead of the picture. It needs Screen Recording, and works without a microphone.
 - **⌥⇧P**, or the pause button in the bar, pauses and resumes. Nothing is recorded meanwhile and the timer stands still. The transcript says where the pause was and how long it took.
@@ -26,15 +26,19 @@ https://github.com/user-attachments/assets/ffea1619-fdee-4048-9ae7-0ce57fd792a0
 
 ## What the agent gets
 
-Most agents can't play video, so by default they get stills and text:
+Choose **Settings › Sharing › Recording prompt**.
 
-1. `feedback-<time>-transcript.md`: an on-device transcript merged into one timeline with the marks, clicks and changes on screen. Positions are percentages of the screen. Lines point to the numbered picture that shows them, like `→ #3`. It names the app in front and the title of its window each time that changes, says where the recording was paused, and says so if only a window or an area was recorded.
-2. `feedback-<time>-01.jpg` and so on: numbered pictures, packed onto sheets of at most 1536x1024 so that models don't scale them down. A mark or a click is a close-up at full size. The whole screen is shown small, only when it has changed. An animation, layout shift, page change or scroll is shown before, during and after. If something opened and closed again, you see it open. Highlights that only follow the cursor are joined into one picture, and left out first. There are up to 12 moments for the first minute and one more for every 15 seconds after that, up to 30. Marks and the final frame can take it over the limit.
+- **Smart** is the default. One request stays short. Several requests can become numbered steps with picture references like `#3`. Fillm uses pauses, phrases like “next” and the timing of your marks and screen changes to group your words. It prioritizes annotations and motion, selecting up to three JPEG sheets for a short request or six for a walkthrough.
+- **Concise** gives you just your words and up to two pictures, prioritizing marks.
+- **Detailed** shares the timestamped Markdown transcript and all the selected pictures. If there are too many files for the app, the pictures go into a PDF. **Always Files** also uses this export.
 
-How it's copied depends on the app in front when you stop:
+Smart and Concise clean up speech locally. Auto-paste puts editable text into the chat first, then pastes the attachments. It never presses Send. Switching apps or copying something else between pastes cancels the second paste. For manual paste, **⌘V** includes pictures in editors that accept inline images. If you only get text, hover over the pill, press **⌘I**, then paste again.
 
-- **Terminals** (Ghostty, Terminal, iTerm2, Warp, kitty, WezTerm, Alacritty): the transcript as text, with the folder of the pictures and the video, for agents that open files themselves. After an automatic paste the clipboard gets the files, so pasting again works in a chat.
-- **Other apps**: the files. If there are more than 10 (20 in the Claude app), the pictures go into one PDF.
+With **Automatic** selected, Smart prompts in T3 Code also include local paths to the full timeline and video. Terminals get the prompt and picture paths on one line, with the same extra paths in Smart mode. Other chats get no local paths. **Always Text with File Paths** uses the terminal format in any app. Local paths work only while the files are available on that Mac. If a prompt would leave out speech or a Smart prompt cannot fit all the marks, Fillm points to the full timeline locally or shares the Detailed export in other chats.
+
+### The full recording
+
+The timestamped transcript combines speech, marks, clicks, pauses and screen changes. It names active windows and links each moment to a numbered picture. Compact sheets are at most 1536 × 1024 pixels. They show close-ups of marks and clicks, and strips of what happened before, during and after a screen change.
 
 With **Full-Size Pictures** on, each chosen moment is a full-screen still or strip. Fillm picks up to 60 moments, keeping marks and the final frame even above that limit. More than 19 become one storyboard PDF. That takes about 4 to 5 times the tokens.
 
@@ -53,7 +57,7 @@ Recordings live in `~/Library/Caches/Fillm` and are deleted 7 days after the fil
 - **Writing**: how voice notes are written. Formality goes from Texting (all lowercase) through Casual, Natural (the default: what you said, tidied up) and Polished (without the detours) to Formal (expands contractions when the meaning is clear), with a preview. Capitals, capital I, the full stop at the end and apostrophes can each be changed, and so can leaving out filler words and words said twice. Replacements fix names and words that keep coming out wrong. You can also use them for filenames, like “dot env” for `.env`. **Rewrite with Apple Intelligence** (on by default on Macs that have it) smooths the text on your Mac to match the formality and follows your own instructions; if the rewrite strays from what you said, you get the tidied text instead. **Paragraphs and lists** (off by default) keeps a line break where you say “new paragraph” or “new line”, and lets the rewrite split a long note into paragraphs; never in a terminal, where a line break can run a command. **In these apps** gives an app its own formality, and its own choice about paragraphs, for voice notes that are pasted into it. **Tidy recordings too** (off by default) takes filler words out of screen recordings and applies your replacements. The menu's **Voice Note Style** changes the formality without opening Settings. The rules know English; other languages keep their words and only get the capitals and the full stop.
 - **Recording**: which microphone to use (the Mac's own choice by default; if the one you chose isn't connected, the Mac's choice is used until it is), video quality (Compact: 1280px, 8 fps; Balanced, the default; Sharp: 2560px, 15 fps), drawings (fade after 3 seconds by default, after 6, or stay until cleared), cleaning up rough shapes (on by default), and silencing other audio (pauses Spotify and Music and mutes the speakers, then restores both; on by default)
 - **Speech**: whether the speech model is ready, removing it, and using Apple's model only
-- **Sharing**: paste into the app you're in when you stop (on by default; needs Accessibility permission, and skips Finder), copy as (automatic by default, always files, or always text with file paths), include the video (off by default), and full-size pictures (off by default)
+- **Sharing**: paste into the app you're in when you stop (on by default; needs Accessibility permission, and skips Finder), recording prompt (Smart, Concise or Detailed), copy as (automatic by default, always files, or always text with file paths), include the video (off by default), and full-size pictures (off by default)
 - **Privacy**: delete recordings after 1, 7 (default) or 30 days, and whether each permission is on
 
 ## Privacy
@@ -86,7 +90,7 @@ On first use macOS asks for Screen Recording and Microphone permission. If Spoti
 
 `DRAFT=1 ./scripts/release.sh` makes a DMG that runs on your own Mac. A signed and notarized DMG for other Macs needs your own Apple Developer ID; the top of `scripts/release.sh` says how to set it up.
 
-The `scripts/*-check.sh` scripts test setup, permissions, shortcuts, writing styles, ink and more without touching your settings.
+The `scripts/*-check.sh` scripts test setup, permissions, shortcuts, writing styles, ink and more without touching your settings. Run `./scripts/prompt-check.sh` to check prompt formatting, selected images, local references and paste handling with generated media and a private clipboard.
 
 `./scripts/long-check.sh` simulates a day of microphone buffers, text and screen changes, writes a sparse 24-hour video and checks a three-minute movie with both tracks. It uses generated input and an accelerated clock. It does not record your screen or microphone. `./scripts/speed-check.sh -draft YES` times the wait from Stop to finished text with synthetic speech and the local models.
 

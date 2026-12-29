@@ -9,6 +9,7 @@ import ServiceManagement
 final class SettingsModel {
     @MainActor struct Values: Equatable {
         var autoPaste = Settings.shared.autoPaste
+        var promptStyle = Settings.shared.promptStyle
         var pasteStyle = Settings.shared.pasteStyle
         var includeVideo = Settings.shared.includeVideo
         var fullSize = Settings.shared.fullSizePictures
@@ -39,6 +40,7 @@ final class SettingsModel {
     private func save(_ old: Values, _ new: Values) {
         let s = Settings.shared
         if new.autoPaste != old.autoPaste { s.autoPaste = new.autoPaste }
+        if new.promptStyle != old.promptStyle { s.promptStyle = new.promptStyle }
         if new.pasteStyle != old.pasteStyle { s.pasteStyle = new.pasteStyle }
         if new.includeVideo != old.includeVideo { s.includeVideo = new.includeVideo }
         if new.fullSize != old.fullSize { s.fullSizePictures = new.fullSize }

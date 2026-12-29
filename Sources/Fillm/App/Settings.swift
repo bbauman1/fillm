@@ -182,6 +182,11 @@ final class Settings: @unchecked Sendable {
         set { d.set(newValue, forKey: "keepDays") }
     }
 
+    var promptStyle: PromptStyle {
+        get { PromptStyle(rawValue: d.string(forKey: "promptStyle") ?? "") ?? .smart }
+        set { d.set(newValue.rawValue, forKey: "promptStyle") }
+    }
+
     /// Whether to copy files, or text with their paths.
     var pasteStyle: PasteStyle {
         get { PasteStyle(rawValue: d.string(forKey: "pasteStyle") ?? "") ?? .automatic }
