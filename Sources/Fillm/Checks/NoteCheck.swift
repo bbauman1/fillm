@@ -115,8 +115,8 @@ enum NoteCheck {
     /// Listens to the real microphone for 2 seconds. Only writes down that sound came, not what it was.
     static func microphone(writingTo url: URL) async throws {
         struct Heard { var frames = 0, last = 0.0, peak: Float = 0, format = "" }
-        let microphone = Microphone(), heard = OSAllocatedUnfairLock(initialState: Heard())
-        microphone.onBuffer = { buffer, time in
+        let heard = OSAllocatedUnfairLock(initialState: Heard())
+        let microphone = Microphone { buffer, time in
             let frames = Int(buffer.frameLength), peak = Recorder.peak(buffer), format = "\(buffer.format)"
             heard.withLock {
                 $0.frames += frames

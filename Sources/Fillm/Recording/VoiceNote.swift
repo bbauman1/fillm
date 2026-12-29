@@ -47,8 +47,13 @@ struct VoiceNote: Codable, Sendable {
 /// One voice note, from the shortcut to its text.
 @MainActor
 final class VoiceNoteSession {
-    private let microphone = Microphone()
     private let transcriber = LiveTranscriber()
+    private lazy var microphone = Microphone { [weak self, transcriber] buffer, time in
+        transcriber.append(buffer, at: time)
+        let level = Recorder.peak(buffer)
+        Task { @MainActor in self?.bar.heard(level) }
+    }
+
     /// Stays up to show the result. Whoever stops it closes the bar.
     private(set) var bar: FloatingBar!
     private var folder: URL?
@@ -76,15 +81,10 @@ final class VoiceNoteSession {
 
     init(editing selection: String? = nil) {
         self.selection = selection
-        let mouse = NSEvent.mouseLocation, microphone = self.microphone, transcriber = self.transcriber
+        let mouse = NSEvent.mouseLocation
         let screen = NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) } ?? NSScreen.main ?? NSScreen.screens[0]
         bar = FloatingBar(screen: screen, voiceNote: true, onStop: { [weak self] in self?.onStopRequested?() })
-        bar.elapsed = { [began] in Self.voice == nil ? microphone.elapsed : Date().timeIntervalSince(began) }
-        microphone.onBuffer = { [weak self] buffer, time in
-            transcriber.append(buffer, at: time)
-            let level = Recorder.peak(buffer)
-            Task { @MainActor in self?.bar.heard(level) }
-        }
+        bar.elapsed = { [began, microphone] in Self.voice == nil ? microphone.elapsed : Date().timeIntervalSince(began) }
         microphone.onGone = { [weak self] in self?.onStopRequested?() }
     }
 

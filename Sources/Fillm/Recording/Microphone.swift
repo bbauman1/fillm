@@ -15,13 +15,15 @@ final class Microphone: NSObject, AVCaptureAudioDataOutputSampleBufferDelegate {
     private let control = DispatchQueue(label: "fillm.microphone", qos: .userInitiated)
     private let samples = DispatchQueue(label: "fillm.microphone.samples", qos: .userInteractive)
     private let first = Mutex<CMTime?>(nil)
-    private let listener = Mutex<OnBuffer?>(nil)
     private var observers: [any NSObjectProtocol] = []
 
-    /// Called on a background queue with each buffer and its time since the first one.
-    nonisolated var onBuffer: OnBuffer? {
-        get { listener.withLock { $0 } }
-        set { listener.withLock { $0 = newValue } }
+    // Reading a closure directly out of Mutex<OnBuffer?> added another pair of Swift
+    // forwarding calls per buffer. The callback never changes during a note.
+    private nonisolated let onBuffer: OnBuffer
+
+    init(onBuffer: @escaping OnBuffer) {
+        self.onBuffer = onBuffer
+        super.init()
     }
 
     nonisolated var gotSound: Bool { first.withLock { $0 != nil } }
@@ -65,11 +67,15 @@ final class Microphone: NSObject, AVCaptureAudioDataOutputSampleBufferDelegate {
     }
 
     nonisolated func captureOutput(_ output: AVCaptureOutput, didOutput buffer: CMSampleBuffer, from connection: AVCaptureConnection) {
+        receive(buffer)
+    }
+
+    nonisolated func receive(_ buffer: CMSampleBuffer) {
         let time = buffer.presentationTimeStamp
         let start = first.withLock { first -> CMTime in
             if first == nil { first = time }
             return first ?? time
         }
-        if let pcm = Recorder.pcmBuffer(from: buffer) { onBuffer?(pcm, (time - start).seconds) }
+        if let pcm = Recorder.pcmBuffer(from: buffer) { onBuffer(pcm, (time - start).seconds) }
     }
 }
