@@ -1,5 +1,6 @@
 import AppKit
 import AVFoundation
+import Carbon.HIToolbox
 import Synchronization
 
 @MainActor
@@ -8,6 +9,15 @@ enum PartsCheck {
         var lines: [String] = []
         func note(_ what: String, _ ok: Bool) { lines.append("\(ok ? "ok  " : "FAIL") \(what)") }
         func near(_ a: Double, _ b: Double, _ slack: Double = 0.35) -> Bool { abs(a - b) <= slack }
+
+        let original = NSRunningApplication.current
+        let other = NSWorkspace.shared.runningApplications.first { $0.processIdentifier != original.processIdentifier }
+        let edit = VoiceNoteSession(editing: Selection(text: "Selected text", app: original))
+        note("a voice edit stays in the original app", edit.pasteTarget(inFront: original) === original)
+        note("a voice edit skips pasting after switching apps", other != nil && edit.pasteTarget(inFront: other) == nil)
+        note("a voice edit skips pasting with no target", edit.pasteTarget(inFront: nil) == nil)
+        note("a regular voice note follows focus", VoiceNoteSession().pasteTarget(inFront: other) === other)
+        checkFieldShortcuts(note)
 
         // A growing chain of callback wrappers used to overflow the microphone thread's stack.
         let depths = Mutex<[Int]>([])
@@ -110,5 +120,41 @@ enum PartsCheck {
         note("the pill shows the result while an alert about it is open", await shownDuringAlert() == .result)
 
         try (lines.joined(separator: "\n") + "\n").write(to: url, atomically: true, encoding: .utf8)
+    }
+
+    // Use AppKit's field editor and undo manager without touching the actual clipboard.
+    private final class TestEditor: NSTextView, NSWindowDelegate {
+        var copied = ""
+        func windowWillReturnFieldEditor(_ sender: NSWindow, to client: Any?) -> Any? {
+            isFieldEditor = true
+            return self
+        }
+        override func copy(_ sender: Any?) { copied = (string as NSString).substring(with: selectedRange()) }
+        override func cut(_ sender: Any?) { copy(sender); insertText("", replacementRange: selectedRange()) }
+        override func paste(_ sender: Any?) { insertText("new", replacementRange: selectedRange()) }
+    }
+
+    private static func checkFieldShortcuts(_ note: (String, Bool) -> Void) {
+        let frame = CGRect(x: 0, y: 0, width: 300, height: 50)
+        let window = ClosableWindow(contentRect: frame, styleMask: .titled, backing: .buffered, defer: false)
+        let editor = TestEditor(frame: .zero)
+        window.delegate = editor
+        let field = Field("", label: "Instructions", wraps: true) { _ in }
+        field.frame = frame
+        field.stringValue = "old"
+        window.contentView?.addSubview(field)
+        guard window.makeFirstResponder(field), window.firstResponder === editor else { return note("field editor has focus", false) }
+        func press(_ code: Int, _ key: String, _ flags: NSEvent.ModifierFlags = .command) -> Bool {
+            guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: window.windowNumber,
+                                               context: nil, characters: key, charactersIgnoringModifiers: key, isARepeat: false, keyCode: UInt16(code)) else { return false }
+            return window.performKeyEquivalent(with: event)
+        }
+        editor.setSelectedRange(NSRange(location: 0, length: 0))
+        note("⌘A and ⌘C select and copy the field", press(kVK_ANSI_A, "a") && press(kVK_ANSI_C, "c") && editor.copied == "old")
+        note("⌘V replaces the selection", press(kVK_ANSI_V, "v") && field.stringValue == "new")
+        note("⌘Z undoes the change", press(kVK_ANSI_Z, "z") && field.stringValue == "old")
+        note("⇧⌘Z redoes the change", press(kVK_ANSI_Z, "Z", [.shift, .command]) && field.stringValue == "new")
+        note("⌘X cuts the field", press(kVK_ANSI_A, "a") && press(kVK_ANSI_X, "x") && editor.copied == "new" && field.stringValue.isEmpty)
+        note("other modifiers leave the field alone", !press(kVK_ANSI_V, "v", [.option, .command]) && field.stringValue.isEmpty)
     }
 }

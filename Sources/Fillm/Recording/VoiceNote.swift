@@ -60,10 +60,16 @@ final class VoiceNoteSession {
     private let began = Date()
     private let esc = HotKeyCenter.Group()
     private let style = Settings.shared.writingStyle
-    private let selection: String?
+    private let selection: Selection?
     private(set) var failure: (title: String, detail: String)?
     var laps = Laps()
     var isEdit: Bool { selection != nil }
+    /// An edit belongs to the app that supplied the selection. Ordinary notes follow focus.
+    func pasteTarget(inFront app: NSRunningApplication?) -> NSRunningApplication? {
+        guard let selection else { return app }
+        return selection.app.isEqual(app) && !selection.app.isTerminated ? selection.app : nil
+    }
+
     /// The text, once it's stopped.
     var file: URL? { folder.map { $0.appendingPathComponent("\($0.lastPathComponent).txt") } }
 
@@ -79,7 +85,7 @@ final class VoiceNoteSession {
     var onStopRequested: (() -> Void)?
     var onDiscardRequested: (() -> Void)?
 
-    init(editing selection: String? = nil) {
+    init(editing selection: Selection? = nil) {
         self.selection = selection
         let mouse = NSEvent.mouseLocation
         let screen = NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) } ?? NSScreen.main ?? NSScreen.screens[0]
@@ -136,7 +142,7 @@ final class VoiceNoteSession {
         }
         laps.lap("words")
         let heard = VoiceNote.join(speech.map(\.text))
-        if let selection {
+        if let selection = selection?.text {
             let asked = WritingStyle.neat(heard)
             guard !isCanceled, !asked.isEmpty, let folder else {
                 if let folder { try? FileManager.default.removeItem(at: folder) }

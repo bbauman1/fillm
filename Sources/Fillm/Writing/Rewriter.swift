@@ -150,9 +150,16 @@ enum Rewriter {
         let low = out.lowercased().replacingOccurrences(of: "’", with: "'"), heard = text.lowercased().replacingOccurrences(of: "’", with: "'")
         if refusals.contains(where: { low.hasPrefix($0) && !heard.hasPrefix($0) }) { return nil }
         if text.contains("?") || text.contains("？"), !out.contains("?"), !out.contains("？") { return nil }
+        guard numbers(in: text) == numbers(in: out) else { return nil }
         let said = Set(stems(of: text)), written = stems(of: out)
         if !written.isEmpty, Double(written.filter(said.contains).count) < Double(written.count) * 0.5 { return nil }
         return out
+    }
+
+    // Word overlap overlooks short numbers and repeated values. Keep them in order,
+    // including signs, decimal separators, dates and times, but ignore sentence punctuation.
+    private static func numbers(in text: String) -> [Substring] {
+        text.matches(of: #/[-+−]?(?:\d+(?:[.,:/-]\d+)*|[.,]\d+)(?:[eE][-+−]?\d+)?%?/#).map { $0.output }
     }
 
     private static let common: Set<String> = ["that", "this", "with", "have", "will", "would", "should", "could", "from", "they", "them", "then", "than", "been", "were", "your", "what",

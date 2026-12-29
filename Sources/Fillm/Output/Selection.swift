@@ -3,11 +3,15 @@ import ApplicationServices
 import Carbon
 
 @MainActor
-enum Selection {
-    static func text(in app: NSRunningApplication?) async -> String? {
+struct Selection {
+    let text: String
+    let app: NSRunningApplication
+
+    static func read(in app: NSRunningApplication?) async -> Selection? {
         guard Permissions.canPaste, let app, !app.isTerminated else { return nil }
-        if let told = told(by: app) { return told }
-        return await copied(from: app)
+        if let text = told(by: app) { return Selection(text: text, app: app) }
+        guard let text = await copied(from: app) else { return nil }
+        return Selection(text: text, app: app)
     }
 
     private static func told(by app: NSRunningApplication) -> String? {

@@ -76,6 +76,18 @@ enum StyleCheck {
         same("a rewrite that answers for itself", Rewriter.sound("I am a foundation model developed by Apple.", for: "who are you") ?? "nil", "nil")
         same("a rewrite in another language", Rewriter.sound("I think we should talk about this tomorrow morning.", for: "Ich glaube, wir sollten das morgen früh besprechen.") ?? "nil", "nil")
         same("a rewrite in other words is fine", Rewriter.sound("I informed Sam that I am running late, but we should still arrange to have dinner; I will arrive by eight.", for: heard) == nil ? "nil" : "kept", "kept")
+        let timeout = "Set the timeout to 30 seconds."
+        same("a rewritten timeout", Rewriter.sound("Set the timeout to 60 seconds.", for: timeout) ?? "nil", "nil")
+        same("a missing number", Rewriter.sound("Set the timeout to seconds.", for: timeout) ?? "nil", "nil")
+        same("an added number", Rewriter.sound("Set the timeout to 30 or 60 seconds.", for: timeout) ?? "nil", "nil")
+        same("the same numbers in another order", Rewriter.sound("Move 9 to 4.", for: "Move 4 to 9.") ?? "nil", "nil")
+        same("a missing repetition", Rewriter.sound("Use 3 cells.", for: "Use 3 by 3 cells.") ?? "nil", "nil")
+        same("a changed sign", Rewriter.sound("Use 2.5 degrees.", for: "Use -2.5 degrees.") ?? "nil", "nil")
+        same("a changed decimal", Rewriter.sound("Use 2.5 seconds.", for: "Use 2.6 seconds.") ?? "nil", "nil")
+        same("a changed date", Rewriter.sound("Meet on 2026-03-05.", for: "Meet on 2026-03-06.") ?? "nil", "nil")
+        same("a changed percentage", Rewriter.sound("Set it to 12.", for: "Set it to 12%.") ?? "nil", "nil")
+        let amounts = "At 9:30, move $1,200.50 to account 0042."
+        same("numbers with new sentence punctuation", Rewriter.sound(amounts, for: "at 9:30 move $1,200.50 to account 0042") ?? "nil", amounts)
         same("a long note in parts", "\(Rewriter.parts(of: String(repeating: "This is one sentence of eight words here. ", count: 60)).count)", "3")
 
         let p = style(.natural) { $0.paragraphs = true }
