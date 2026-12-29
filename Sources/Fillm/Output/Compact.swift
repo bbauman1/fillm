@@ -68,7 +68,7 @@ enum Compact {
         var shown: Keyframes.Thumbnail?
         var moments: [(frame: Keyframes.Frame, tiles: [Tile])] = []
         for c in plan.kept {
-            let isNew = Keyframes.change(shown, c.thumbnail, ignoringCursor: true).cells > newScreenCells
+            let isNew = c.frame.showsEnd || Keyframes.change(shown, c.thumbnail, ignoringCursor: true).cells > newScreenCells
             let knowsBefore = options.skipsKnownBefore && Keyframes.change(shown, c.before, ignoringCursor: true).cells <= Keyframes.sameMotionCells
             // A long change is shown before and after. If those are the same, like for a window
             // that opened and closed again, show what happened in between instead of after.

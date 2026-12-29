@@ -38,6 +38,8 @@ enum Keyframes {
         var primary: Moment { moments[0] }
         /// Set if this is a strip showing a motion instead of a single still.
         var motion: Motion?
+        /// This still stands in for a separate end frame, even if a motion follows it.
+        var showsEnd = false
 
         var label: String {
             var names: [String] = []
@@ -114,8 +116,10 @@ enum Keyframes {
 
         // Show the final state too, unless another frame is already close to it.
         // This also gives recordings without any marks, clicks or speech a frame.
-        let lastFrame = frames.map(\.primary.frameTime).max()
-        if lastFrame.map({ duration - $0 > endGap }) ?? true {
+        if let i = frames.indices.max(by: { frames[$0].primary.frameTime < frames[$1].primary.frameTime }),
+           duration - frames[i].primary.frameTime <= endGap {
+            frames[i].showsEnd = true
+        } else {
             frames.append(Frame(moments: [moment(.end, duration, duration)]))
         }
         var shownClicks = Set<Int>()
@@ -192,6 +196,7 @@ enum Keyframes {
     static func dedupe(_ candidates: [Candidate], pointing: Set<Int> = []) -> [Candidate] {
         var kept: [Candidate] = []
         for c in candidates {
+            if c.frame.showsEnd { kept.append(c); continue }
             let stills = kept.indices.filter { kept[$0].frame.motion?.isFullScreen ?? true }.suffix(lookBack).reversed()
             let match: Int?
             switch c.frame.primary.id {
@@ -240,6 +245,7 @@ enum Keyframes {
         while kept.count > maxFrames {
             var weakest: (index: Int, change: (cells: Int, total: Int))?
             for i in kept.indices {
+                if kept[i].frame.showsEnd { continue }
                 switch kept[i].frame.primary.id {
                 case .mark, .end: continue
                 case .click, .say, .motion: break
@@ -293,7 +299,7 @@ enum Keyframes {
             }
         }
         for (i, frame) in frames.enumerated() {
-            if priority(frame) == 4 { keep.insert(i); continue }
+            if frame.showsEnd || priority(frame) == 4 { keep.insert(i); continue }
             let slot = i * count / frames.count
             if let old = slots[slot], priority(frames[old]) >= priority(frame) { continue }
             slots[slot] = i
