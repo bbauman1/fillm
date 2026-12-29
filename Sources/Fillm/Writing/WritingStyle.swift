@@ -98,8 +98,11 @@ struct WritingStyle: Codable, Hashable, Sendable {
 
     func tidy(_ heard: String) -> String {
         guard paragraphs else { return tidyLine(heard) }
-        let broken = heard.swapping(#"[,.;:]?[^\S\n]*\bnew paragraph\b[,.;:]?[^\S\n]*"#, with: "\n\n").swapping(#"[,.;:]?[^\S\n]*\bnew line\b[,.;:]?[^\S\n]*"#, with: "\n")
-        return lines(of: broken) { tidyLine($0) }
+        return lines(of: Self.spokenBreaks(in: heard)) { tidyLine($0) }
+    }
+
+    static func spokenBreaks(in heard: String) -> String {
+        heard.swapping(#"[,.;:]?[^\S\n]*\bnew paragraph\b[,.;:]?[^\S\n]*"#, with: "\n\n").swapping(#"[,.;:]?[^\S\n]*\bnew line\b[,.;:]?[^\S\n]*"#, with: "\n")
     }
 
     func format(_ tidied: String) -> String {
@@ -194,7 +197,7 @@ struct WritingStyle: Codable, Hashable, Sendable {
             .swapping(#",(\s*,)+"#, with: ",")
             .swapping(#"([.!?…])\s*[,;:]"#, with: "$1")
             .swapping(#"[,;:]\s*([.!?])"#, with: "$1")
-            .swapping(#"^[\s,;:.]+"#, with: "")
+            .swapping(#"^(?:[\s,;:]|\.(?![\p{L}\p{N}_/.-]))+"#, with: "")
             .trimmingCharacters(in: .whitespaces)
     }
 
@@ -238,10 +241,9 @@ struct WritingStyle: Codable, Hashable, Sendable {
     }
 
     private static let longForms: [(String, String)] = [
-        ("i'm", "I am"), ("i'll", "I will"), ("i've", "I have"), ("i'd", "I would"), ("you're", "you are"), ("you'll", "you will"), ("you've", "you have"), ("you'd", "you would"),
-        ("we're", "we are"), ("we'll", "we will"), ("we've", "we have"), ("we'd", "we would"), ("they're", "they are"), ("they'll", "they will"), ("they've", "they have"), ("they'd", "they would"),
-        ("it's", "it is"), ("it'll", "it will"), ("that's", "that is"), ("there's", "there is"), ("here's", "here is"), ("what's", "what is"), ("who's", "who is"), ("where's", "where is"),
-        ("how's", "how is"), ("he's", "he is"), ("she's", "she is"), ("he'll", "he will"), ("she'll", "she will"), ("let's", "let us"),
+        ("i'm", "I am"), ("i'll", "I will"), ("i've", "I have"), ("you're", "you are"), ("you'll", "you will"), ("you've", "you have"),
+        ("we're", "we are"), ("we'll", "we will"), ("we've", "we have"), ("they're", "they are"), ("they'll", "they will"), ("they've", "they have"),
+        ("it'll", "it will"), ("he'll", "he will"), ("she'll", "she will"), ("let's", "let us"),
         ("don't", "do not"), ("doesn't", "does not"), ("didn't", "did not"), ("can't", "cannot"), ("won't", "will not"), ("wouldn't", "would not"), ("shouldn't", "should not"),
         ("couldn't", "could not"), ("isn't", "is not"), ("aren't", "are not"), ("wasn't", "was not"), ("weren't", "were not"), ("haven't", "have not"), ("hasn't", "has not"),
         ("hadn't", "had not"), ("mustn't", "must not"), ("gonna", "going to"), ("wanna", "want to"), ("gotta", "have to"), ("kinda", "kind of"), ("sorta", "sort of"),
@@ -249,7 +251,13 @@ struct WritingStyle: Codable, Hashable, Sendable {
     ]
 
     static func writtenOut(_ text: String) -> String {
-        longForms.reduce(text) { text, form in
+        // A bare ’s or ’d can also mean “has” or “had”. Leave uncertain cases alone.
+        let clear = text
+            .swapping(#"\b(it|that|there|here|what|who|where|how|he|she)['’]s(?=\s+been\b)"#, with: "$1 has")
+            .swapping(#"\b(it|that|there|here|what|who|where|how|he|she)['’]s(?=\s+(?:fine|okay|ok|true|false|ready|late|early|possible|important)\b)"#, with: "$1 is")
+            .swapping(#"\b(i|you|we|they|he|she|it)['’]d(?=\s+(?:(?:already|just|never)\s+)?(?:been|done|seen|gone|taken|written|deployed|finished|started|completed|released)\b)"#, with: "$1 had")
+            .swapping(#"\b(i|you|we|they|he|she|it)['’]d(?=\s+(?:like|love|prefer|rather|be|have)\b)"#, with: "$1 would")
+        return longForms.reduce(clear) { text, form in
             let short = NSRegularExpression.escapedPattern(for: form.0).replacingOccurrences(of: "'", with: "['’]")
             return text.swapping(#"(?<![\p{L}'’])"# + short + #"(?![\p{L}'’])"#) { match, all in
                 let found = all.substring(with: match.range)

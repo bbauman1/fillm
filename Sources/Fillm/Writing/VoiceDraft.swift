@@ -22,7 +22,8 @@ actor VoiceDraft {
     func receive(_ lines: [SpeechSegment], confirmed: Bool) {
         guard !ended, !lines.isEmpty else { return }
         // Keep context across short phrases, and split at a sentence boundary when possible.
-        if pending.utf8.count >= 600 || (pending.utf8.count >= 180 && pending.last.map { ".!?。！？".contains($0) } == true) {
+        let long = pending.utf8.count >= 600 || (pending.utf8.count >= 180 && pending.last.map { ".!?。！？".contains($0) } == true)
+        if long, !style.paragraphs || !pending.lowercased().hasSuffix("new") {
             sources.append(pending)
             let answer = preview == pending ? ready : nil
             written.append(answer ?? style.tidy(pending))
@@ -78,6 +79,28 @@ actor VoiceDraft {
         var result = ready
         if result == nil, let task { result = await within(2) { await task.value } }
         let tail = result ?? destination.tidy(last)
-        return destination.format(matches ? VoiceNote.join(written + [tail]) : tail)
+        guard matches, !sources.isEmpty else { return destination.format(tail) }
+        let pieces = written + [tail]
+        guard destination.paragraphs else { return destination.format(VoiceNote.join(pieces)) }
+
+        // Per-piece cleanup trims outer whitespace. Restore spoken breaks at either
+        // edge before formatting, so the preceding sentence gets its punctuation.
+        var groups: [String] = [], group: [String] = []
+        for (source, piece) in zip(sources + [pending], pieces) {
+            let broken = WritingStyle.spokenBreaks(in: source)
+            func flush(_ count: Int) {
+                guard count > 0 else { return }
+                groups.append(VoiceNote.join(group))
+                if count > 1 { groups.append("") }
+                group.removeAll(keepingCapacity: true)
+            }
+            flush(broken.prefix { $0 == "\n" }.count)
+            if !piece.isEmpty { group.append(piece) }
+            if !broken.allSatisfy({ $0 == "\n" }) {
+                flush(broken.reversed().prefix { $0 == "\n" }.count)
+            }
+        }
+        groups.append(VoiceNote.join(group))
+        return destination.format(groups.joined(separator: "\n"))
     }
 }
