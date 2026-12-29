@@ -1,5 +1,6 @@
 import Foundation
 import NaturalLanguage
+import Synchronization
 
 enum Formality: Int, CaseIterable, Codable, Sendable {
     case texting, casual, natural, polished, formal
@@ -205,10 +206,17 @@ struct WritingStyle: Codable, Hashable, Sendable {
     static func withoutFillers(_ text: String) -> String {
         let started = text.swapping(#"(^|[.!?…]\s+)(?:"# + filler + #"(?![-'’\w])[,.…!?]*\s*)+"#, with: "$1", caseless: false)
         return started.swapping(#"(,)?\s*(?<![-'’\w])"# + filler + #"(?![-'’\w])(\s*(?:,|\.\.\.|…))?"#, caseless: false) { match, all in
-            let before = all.substring(to: match.range.location), after = all.substring(from: NSMaxRange(match.range)).trimmingCharacters(in: .whitespaces)
-            guard match.range(at: 1).location != NSNotFound, let next = after.first, !".!?".contains(next),
-                  let last = before.split(whereSeparator: { !$0.isLetter && $0 != "'" && $0 != "’" }).last else { return "" }
-            return joiners.contains(last.lowercased()) ? "" : ","
+            guard match.range(at: 1).location != NSNotFound else { return "" }
+            let tail = NSRange(location: NSMaxRange(match.range), length: all.length - NSMaxRange(match.range))
+            let next = all.rangeOfCharacter(from: CharacterSet.whitespaces.inverted, options: [], range: tail)
+            guard next.location != NSNotFound, !".!?".contains(all.substring(with: next)) else { return "" }
+            let letters = CharacterSet.letters.union(CharacterSet(charactersIn: "'’"))
+            let end = all.rangeOfCharacter(from: letters, options: .backwards, range: NSRange(location: 0, length: match.range.location))
+            guard end.location != NSNotFound else { return "" }
+            let space = all.rangeOfCharacter(from: letters.inverted, options: .backwards, range: NSRange(location: 0, length: end.location))
+            let start = space.location == NSNotFound ? 0 : NSMaxRange(space)
+            let word = all.substring(with: NSRange(location: start, length: NSMaxRange(end) - start))
+            return joiners.contains(word.lowercased()) ? "" : ","
         }
     }
 
@@ -274,7 +282,9 @@ struct WritingStyle: Codable, Hashable, Sendable {
 
     static func sentenceCase(_ text: String) -> String {
         text.swapping(#"(^|[.!?…]["”')\]]?\s+)(\p{Ll}[\p{L}\p{M}'’-]*)"#, caseless: false) { match, all in
-            let before = all.substring(to: match.range(at: 2).location).lowercased(), word = all.substring(with: match.range(at: 2))
+            let at = match.range(at: 2).location
+            let before = all.substring(with: NSRange(location: max(0, at - 5), length: min(5, at))).lowercased()
+            let word = all.substring(with: match.range(at: 2))
             guard word == word.lowercased(), !["e.g. ", "i.e. ", "vs. "].contains(where: before.hasSuffix) else { return nil }
             return all.substring(with: match.range(at: 1)) + word.prefix(1).uppercased() + word.dropFirst()
         }
@@ -288,18 +298,42 @@ struct WritingStyle: Codable, Hashable, Sendable {
     static let sample = "Hey! Um, I told Sam I'm, I'm running late. So yeah, let's still grab dinner though, I'll be there by eight."
 }
 
+/// The same cleanup rules run for every phrase. Bound the cache because replacements
+/// can also contain patterns from Settings.
+private struct WritingPattern: Hashable {
+    let source: String
+    let caseless: Bool
+    private static let cache = Mutex<[WritingPattern: NSRegularExpression]>([:])
+
+    var regex: NSRegularExpression? {
+        if let found = Self.cache.withLock({ $0[self] }) { return found }
+        guard let made = try? NSRegularExpression(pattern: source, options: caseless ? [.caseInsensitive] : []) else { return nil }
+        Self.cache.withLock {
+            if $0.count >= 128 { $0.removeAll(keepingCapacity: true) }
+            $0[self] = made
+        }
+        return made
+    }
+}
+
 extension String {
     func swapping(_ pattern: String, with template: String, caseless: Bool = true) -> String {
-        guard let regex = try? NSRegularExpression(pattern: pattern, options: caseless ? [.caseInsensitive] : []) else { return self }
+        guard let regex = WritingPattern(source: pattern, caseless: caseless).regex else { return self }
         return regex.stringByReplacingMatches(in: self, range: NSRange(location: 0, length: utf16.count), withTemplate: template)
     }
 
     func swapping(_ pattern: String, caseless: Bool = true, _ make: (NSTextCheckingResult, NSString) -> String?) -> String {
-        guard let regex = try? NSRegularExpression(pattern: pattern, options: caseless ? [.caseInsensitive] : []) else { return self }
-        let all = self as NSString, out = NSMutableString(string: self)
-        for match in regex.matches(in: self, range: NSRange(location: 0, length: all.length)).reversed() {
-            if let new = make(match, all) { out.replaceCharacters(in: match.range, with: new) }
+        guard let regex = WritingPattern(source: pattern, caseless: caseless).regex else { return self }
+        let all = self as NSString
+        var start = 0, out = ""
+        for match in regex.matches(in: self, range: NSRange(location: 0, length: all.length)) {
+            guard let new = make(match, all) else { continue }
+            out += all.substring(with: NSRange(location: start, length: match.range.location - start))
+            out += new
+            start = NSMaxRange(match.range)
         }
-        return out as String
+        guard start > 0 else { return self }
+        out += all.substring(from: start)
+        return out
     }
 }

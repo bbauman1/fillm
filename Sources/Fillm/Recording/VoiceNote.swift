@@ -33,10 +33,14 @@ struct VoiceNote: Codable, Sendable {
 
     /// One paragraph, as a line break could send a message. Chinese and Japanese have no spaces between sentences.
     static func join(_ lines: [String]) -> String {
-        lines.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }.reduce("") { all, line in
-            guard let a = all.unicodeScalars.last, let b = line.unicodeScalars.first else { return all + line }
-            return all + (hasNoSpaces(a) && hasNoSpaces(b) ? "" : " ") + line
+        var text = ""
+        for line in lines {
+            let next = line.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let first = next.unicodeScalars.first else { continue }
+            if let last = text.unicodeScalars.last, !hasNoSpaces(last) || !hasNoSpaces(first) { text.append(" ") }
+            text.append(next)
         }
+        return text
     }
 
     private static func hasNoSpaces(_ c: Unicode.Scalar) -> Bool {
@@ -47,7 +51,8 @@ struct VoiceNote: Codable, Sendable {
 /// One voice note, from the shortcut to its text.
 @MainActor
 final class VoiceNoteSession {
-    private let transcriber = LiveTranscriber()
+    private let draft: VoiceDraft?
+    private let transcriber: LiveTranscriber
     private lazy var microphone = Microphone { [weak self, transcriber] buffer, time in
         transcriber.append(buffer, at: time)
         let level = Recorder.peak(buffer)
@@ -87,6 +92,9 @@ final class VoiceNoteSession {
 
     init(editing selection: Selection? = nil) {
         self.selection = selection
+        draft = selection == nil && style.rewrite && Rewriter.isReady
+            ? VoiceDraft(style: style.used(in: AutoPaste.currentTarget()?.bundleIdentifier)) : nil
+        transcriber = LiveTranscriber(draft: draft)
         let mouse = NSEvent.mouseLocation
         let screen = NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) } ?? NSScreen.main ?? NSScreen.screens[0]
         bar = FloatingBar(screen: screen, voiceNote: true, onStop: { [weak self] in self?.onStopRequested?() })
@@ -117,7 +125,8 @@ final class VoiceNoteSession {
         bar.fade()
         AudioSilencer.shared.end()
         if let folder { try? FileManager.default.removeItem(at: folder) }
-        Task { [microphone, transcriber] in
+        Task { [microphone, transcriber, draft] in
+            await draft?.cancel()
             await microphone.stop()
             await transcriber.giveUp()
         }
@@ -141,7 +150,7 @@ final class VoiceNoteSession {
             self?.bar.wait(waiting, onSkip: {}, onCancel: { self?.cancelWaiting() })
         }
         laps.lap("words")
-        let heard = VoiceNote.join(speech.map(\.text))
+        let heard = await Task.detached(priority: .userInitiated) { VoiceNote.join(speech.map(\.text)) }.value
         if let selection = selection?.text {
             let asked = WritingStyle.neat(heard)
             guard !isCanceled, !asked.isEmpty, let folder else {
@@ -160,18 +169,23 @@ final class VoiceNoteSession {
             note.write(to: folder)
             return (note, nil)
         }
-        var text = style.apply(to: heard)
-        if !isCanceled, !text.isEmpty, style.rewrite, Rewriter.isReady {
+        let text: String
+        if isCanceled {
+            await draft?.cancel()
+            text = ""
+        } else if let draft, !heard.isEmpty {
             bar.step(.polishing)
-            if let better = await Rewriter.rewrite(style.tidy(heard), style: style) { text = style.format(better) }
+            text = await draft.finish(heard, using: style)
             laps.lap("rewrite")
+        } else {
+            text = await Task.detached(priority: .userInitiated) { style.apply(to: heard) }.value
         }
         guard !isCanceled, !text.isEmpty, let folder else {
             if let folder { try? FileManager.default.removeItem(at: folder) }
             return (nil, problem)
         }
         let note = VoiceNote(recordedAt: Date(), duration: duration, text: text, heard: heard == text ? nil : heard)
-        note.write(to: folder)
+        await Task.detached(priority: .userInitiated) { note.write(to: folder) }.value
         return (note, nil)
     }
 }

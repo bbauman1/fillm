@@ -60,7 +60,7 @@ enum Rewriter {
         guard isReady else { return nil }
         var out: [String] = []
         for part in parts(of: text) {
-            guard let better = await one(part, instructions: instructions(for: style)) else { return nil }
+            guard !Task.isCancelled, let better = await one(part, instructions: instructions(for: style)) else { return nil }
             out.append(better)
         }
         return out.joined(separator: " ")

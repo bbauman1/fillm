@@ -1,4 +1,5 @@
 import AVFoundation
+import Accelerate
 
 /// A stretch of the recording where part of the screen moved or changed:
 /// an animation, a layout shift, a page change, a scroll.
@@ -6,11 +7,11 @@ struct Motion {
     /// The last frame before anything changed.
     let before: TimeInterval
     /// Times of the frames that changed, in order.
-    let changes: [TimeInterval]
+    var changes: [TimeInterval]
     /// When the result can be seen undisturbed.
-    let settled: TimeInterval
+    var settled: TimeInterval
     /// What changed, normalized with a top-left origin.
-    let bounds: CGRect
+    var bounds: CGRect
     /// Index into the events of the click that set it off, if any.
     var click: Int?
     /// Only things near the cursor changed, with no click: a highlight that follows the cursor, a tooltip.
@@ -21,16 +22,18 @@ struct Motion {
     /// Joins hover effects that follow each other, unless something was said about them.
     static func joiningHovers(_ motions: [Motion], speech: [SpeechSegment]) -> [Motion] {
         let words = #"\b(hover\w*|highlight\w*|tooltips?|this|that|these|those|here|there)\b"#
+        var first = 0
         return motions.reduce(into: []) { out, motion in
             var m = motion
-            m.isMinor = m.isHover && !speech.contains {
+            while first < speech.count, speech[first].end <= m.start - 1 { first += 1 }
+            m.isMinor = m.isHover && !speech[first...].prefix(while: { $0.start < m.end + 1 }).contains {
                 $0.start < m.end + 1 && $0.end > m.start - 1 && $0.text.range(of: words, options: [.regularExpression, .caseInsensitive]) != nil
             }
-            if m.isMinor, let last = out.last, last.isMinor, m.before - last.end <= 3 {
-                var joined = Motion(before: last.before, changes: last.changes + m.changes, settled: m.settled, bounds: last.bounds.union(m.bounds))
-                joined.isHover = true
-                joined.isMinor = true
-                out[out.count - 1] = joined
+            if m.isMinor, let i = out.indices.last, out[i].isMinor, m.before - out[i].end <= 3 {
+                out[i].changes.append(contentsOf: m.changes)
+                out[i].settled = m.settled
+                out[i].bounds = out[i].bounds.union(m.bounds)
+                out[i].click = nil
             } else {
                 out.append(m)
             }
@@ -53,8 +56,7 @@ struct Motion {
     }
 }
 
-/// Finds motion by comparing every frame of the finished video with the one before
-/// it, at a small size. Our own additions (cursor ring, click pulses, ink) don't count.
+/// Compares consecutive frames at a small size, live or from the saved video. Our own additions (cursor ring, click pulses, ink) don't count.
 enum MotionDetector {
     private static let width = 192
     /// A pixel changed if its brightness moved by more than this.
@@ -81,6 +83,47 @@ enum MotionDetector {
         let time: TimeInterval
         let luma: [UInt8]
         let height: Int
+    }
+
+    /// On the recorder queue, shrink just the luminance plane of each accepted frame.
+    /// Keep a short delay for the overlay to report strokes, then keep only the changes.
+    struct Live: Sendable {
+        private var pending: [Picture] = []
+        private var changes: [Change] = []
+        private var failed = false
+
+        mutating func append(_ sample: CMSampleBuffer, at time: TimeInterval, mask: Mask) {
+            guard !failed else { return }
+            guard let buffer = sample.imageBuffer, CVPixelBufferGetPlaneCount(buffer) == 2,
+                  CVPixelBufferGetPixelFormatType(buffer) == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
+                  CVPixelBufferLockBaseAddress(buffer, .readOnly) == kCVReturnSuccess else { failed = true; return }
+            defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
+            let w = CVPixelBufferGetWidthOfPlane(buffer, 0), h = CVPixelBufferGetHeightOfPlane(buffer, 0)
+            guard let base = CVPixelBufferGetBaseAddressOfPlane(buffer, 0), w > 0, h > 0 else { failed = true; return }
+            let height = max(2, min(512, Int((Double(width * h) / Double(w) / 2).rounded()) * 2))
+            var source = vImage_Buffer(data: base, height: UInt(h), width: UInt(w), rowBytes: CVPixelBufferGetBytesPerRowOfPlane(buffer, 0))
+            var luma = [UInt8](repeating: 0, count: width * height)
+            let status = luma.withUnsafeMutableBytes { bytes in
+                var dest = vImage_Buffer(data: bytes.baseAddress, height: UInt(height), width: UInt(width), rowBytes: width)
+                return vImageScale_Planar8(&source, &dest, nil, vImage_Flags(kvImageNoFlags))
+            }
+            guard status == kvImageNoError else { failed = true; return }
+            pending.append(Picture(time: time, luma: luma, height: height))
+            drain(through: time - 1, mask: mask)
+        }
+
+        private mutating func drain(through time: TimeInterval, mask: Mask) {
+            while pending.count > 1, pending[1].time <= time {
+                if let change = compare(pending[0], pending[1], mask) { changes.append(change) }
+                pending.removeFirst()
+            }
+        }
+
+        mutating func finish(duration: TimeInterval, mask: Mask) -> [Motion]? {
+            guard !failed, let height = pending.first?.height else { return nil }
+            drain(through: .infinity, mask: mask)
+            return group(changes, height: height, duration: duration, events: mask.events)
+        }
     }
 
     /// `inkFade` is how long ink stays before it fades, or 0 if it stays until cleared.
@@ -129,11 +172,20 @@ enum MotionDetector {
         let minPixels = Int(Double(width * height) * minArea)
         runs = runs.filter { $0.contains { $0.pixels >= minPixels } }
         // Scrolling comes in bursts. Show those as one, unless a click came in between.
-        let clicks = events.compactMap { e -> TimeInterval? in if case .click = e.kind { return e.time } else { return nil } }
+        let clicks = events.indices.filter { if case .click = events[$0].kind { return true }; return false }
+        func lastClick(before time: TimeInterval) -> Int? {
+            var lo = 0, hi = clicks.count
+            while lo < hi {
+                let mid = (lo + hi) / 2
+                if events[clicks[mid]].time < time { lo = mid + 1 } else { hi = mid }
+            }
+            return lo > 0 ? clicks[lo - 1] : nil
+        }
         runs = runs.reduce(into: []) { joined, run in
-            if let last = joined.last, last.count > 2, run.count > 2, run[0].time - last[last.count - 1].time <= burstGap,
-               !clicks.contains(where: { $0 > last[0].time && $0 <= run[0].time }) {
-                joined[joined.count - 1] += run
+            if let i = joined.indices.last, joined[i].count > 2, run.count > 2,
+               let last = joined[i].last, run[0].time - last.time <= burstGap,
+               lastClick(before: run[0].time.nextUp).map({ events[$0].time <= joined[i][0].time }) ?? true {
+                joined[i].append(contentsOf: run)
             } else {
                 joined.append(run)
             }
@@ -149,13 +201,11 @@ enum MotionDetector {
         }
         // Credit each motion to the last click shortly before it.
         for i in motions.indices {
-            motions[i].click = events.indices.last {
-                guard case .click = events[$0].kind else { return false }
-                let delay = motions[i].start - events[$0].time
-                return delay > -0.1 && delay <= clickWindow
-            }
+            let start = motions[i].start, click = lastClick(before: start + 0.1)
+            let delay = click.map { start - events[$0].time } ?? .infinity
+            if delay <= clickWindow { motions[i].click = click }
             let run = runs[i], near = run.reduce(0) { $0 + $1.near }, all = run.reduce(0) { $0 + $1.pixels }
-            let clicked = clicks.contains { motions[i].start - $0 > -0.1 && motions[i].start - $0 <= 0.6 }
+            let clicked = delay <= 0.6
             motions[i].isHover = !clicked && motions[i].end - motions[i].start < 1 && Double(near) >= Double(all) * 0.7
         }
         return motions

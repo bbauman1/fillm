@@ -110,6 +110,28 @@ enum StyleCheck {
         same("your own marks stay in an app with the same formality", "\(style(.natural) { $0.marks.period = false; $0.apps = [.init(bundle: "a", name: "A")] }.used(in: "a").marks.period)", "false")
         same("an older setting has no apps", "\((try? JSONDecoder().decode(WritingStyle.self, from: Data(#"{"formality":1}"#.utf8)))?.apps.count ?? -1)", "0")
 
+        func phrase(_ text: String) -> [SpeechSegment] { [SpeechSegment(start: 0, end: 1, text: text)] }
+        let preview = VoiceDraft(style: n) { text, _ in text + " now" }
+        await preview.receive(phrase("send this"), confirmed: false)
+        await preview.receive(phrase("send this"), confirmed: true)
+        same("use a confirmed rewrite", await preview.finish("send this", using: n), "Send this now.")
+        let resumed = VoiceDraft(style: n) { text, _ in text }
+        await resumed.receive(phrase("turn it off"), confirmed: false)
+        await resumed.receive(phrase("turn it on instead"), confirmed: true)
+        same("ignore a false pause", await resumed.finish("turn it on instead", using: n), "Turn it on instead.")
+        let switched = VoiceDraft(style: n) { text, style in style.formality == .natural ? "wrong style" : text }
+        await switched.receive(phrase("Try again"), confirmed: true)
+        same("the destination gets its own style", await switched.finish("Try again", using: style(.texting)), "try again")
+        let longDraft = VoiceDraft(style: n) { _, _ in nil }
+        let block = String(repeating: "Please keep this sentence. ", count: 10).trimmingCharacters(in: .whitespaces)
+        await longDraft.receive(phrase(block), confirmed: true)
+        await longDraft.receive(phrase("Last sentence."), confirmed: true)
+        same("keep each word if rewriting fails", await longDraft.finish(block + " Last sentence.", using: n), block + " Last sentence.")
+        same("joining unspaced languages", VoiceNote.join(["  今日", "  ", "は晴れです。", " Next."]), "今日は晴れです。 Next.")
+        let delayed = VoiceDraft(style: n) { _, _ in try? await Task.sleep(for: .seconds(5)); return "too late" }
+        await delayed.receive(phrase("keep my words"), confirmed: true)
+        same("slow rewrites fall back to cleanup", await delayed.finish("keep my words", using: n), "Keep my words.")
+
         if UserDefaults.standard.bool(forKey: "rewrite") {
             for formality in Formality.allCases {
                 let s = style(formality) { $0.rewrite = true }, began = Date()

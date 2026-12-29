@@ -29,20 +29,22 @@ https://github.com/user-attachments/assets/ffea1619-fdee-4048-9ae7-0ce57fd792a0
 Most agents can't play video, so by default they get stills and text:
 
 1. `feedback-<time>-transcript.md`: an on-device transcript merged into one timeline with the marks, clicks and changes on screen. Positions are percentages of the screen. Lines point to the numbered picture that shows them, like `→ #3`. It names the app in front and the title of its window each time that changes, says where the recording was paused, and says so if only a window or an area was recorded.
-2. `feedback-<time>-01.jpg` and so on: numbered pictures, packed onto sheets of at most 1536x1024 so that models don't scale them down. A mark or a click is a close-up at full size. The whole screen is shown small, only when it has changed. An animation, layout shift, page change or scroll is shown before, during and after. If something opened and closed again, you see it open. Highlights that only follow the cursor are joined into one picture, and left out first. There are up to 12 moments for the first minute and one more for every 15 seconds after that; marks are always kept.
+2. `feedback-<time>-01.jpg` and so on: numbered pictures, packed onto sheets of at most 1536x1024 so that models don't scale them down. A mark or a click is a close-up at full size. The whole screen is shown small, only when it has changed. An animation, layout shift, page change or scroll is shown before, during and after. If something opened and closed again, you see it open. Highlights that only follow the cursor are joined into one picture, and left out first. There are up to 12 moments for the first minute and one more for every 15 seconds after that, up to 30. Marks and the final frame can take it over the limit.
 
 How it's copied depends on the app in front when you stop:
 
 - **Terminals** (Ghostty, Terminal, iTerm2, Warp, kitty, WezTerm, Alacritty): the transcript as text, with the folder of the pictures and the video, for agents that open files themselves. After an automatic paste the clipboard gets the files, so pasting again works in a chat.
 - **Other apps**: the files. If there are more than 10 (20 in the Claude app), the pictures go into one PDF.
 
-With **Full-Size Pictures** on, every moment is a full-screen still or strip instead, and more than 19 become one storyboard PDF. That takes about 4 to 5 times the tokens.
+With **Full-Size Pictures** on, each chosen moment is a full-screen still or strip. Fillm picks up to 60 moments, keeping marks and the final frame even above that limit. More than 19 become one storyboard PDF. That takes about 4 to 5 times the tokens.
 
 With **Include the video** on, there is also `feedback-<time>.mp4`: H.264 + mono AAC, at 1x screen resolution (never retina), 10 fps, low bitrate. Roughly 3 to 6 MB per minute. The cursor has a yellow ring, clicks pulse red, ink is red with numbered badges.
 
 The folder also has a `feedback-<time>-events.json` with the raw marks, clicks, cursor path, speech and motions, so the files above can be made again from the video. It is not copied.
 
-Recordings live in `~/Library/Caches/Fillm` and are deleted after 7 days (you can change that). The menu lists recent ones to copy, open or save again. Use **Save…** there or on the pill to keep one; it always saves the video, transcript and frames. Voice notes are in the same list, marked "Voice note", and are only text. Screenshots are there too, each as one PNG.
+Fillm looks for changes on screen as you record. On long recordings it samples moments across the timeline before making pictures. The video and transcript still cover the whole recording. If disk space falls below 512 MB, Fillm tries to stop early and save what it has.
+
+Recordings live in `~/Library/Caches/Fillm` and are deleted 7 days after the files are saved (you can change that). The menu lists recent ones to copy, open or save again. Use **Save…** there or on the pill to keep one; it always saves the video, transcript and frames. Voice notes are in the same list, marked "Voice note", and are only text. Screenshots are there too, each as one PNG.
 
 ## Settings (menu bar icon, then Settings…)
 
@@ -55,6 +57,8 @@ Recordings live in `~/Library/Caches/Fillm` and are deleted after 7 days (you ca
 - **Privacy**: delete recordings after 1, 7 (default) or 30 days, and whether each permission is on
 
 ## Privacy
+
+With rewriting on, Fillm starts polishing voice notes during pauses and checks the draft against the final transcript. It waits up to two seconds for the last rewrite, then uses the usual cleanup for any unfinished text. Transcription can take longer. If you switch writing styles during a long note, Fillm can use the new style’s cleanup for the whole note.
 
 Everything is recorded, transcribed, tidied and packed on your Mac. Rewriting uses Apple Intelligence on the Mac, never a server. Fillm downloads its speech model once. Your screen, voice and transcripts never leave your Mac. There are no uploads, account or analytics.
 
@@ -83,6 +87,8 @@ On first use macOS asks for Screen Recording and Microphone permission. If Spoti
 `DRAFT=1 ./scripts/release.sh` makes a DMG that runs on your own Mac. A signed and notarized DMG for other Macs needs your own Apple Developer ID; the top of `scripts/release.sh` says how to set it up.
 
 The `scripts/*-check.sh` scripts test setup, permissions, shortcuts, writing styles, ink and more without touching your settings.
+
+`./scripts/long-check.sh` simulates a day of microphone buffers, text and screen changes, writes a sparse 24-hour video and checks a three-minute movie with both tracks. It uses generated input and an accelerated clock. It does not record your screen or microphone. `./scripts/speed-check.sh -draft YES` times the wait from Stop to finished text with synthetic speech and the local models.
 
 ## Evals
 

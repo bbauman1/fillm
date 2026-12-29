@@ -15,6 +15,7 @@ final class OverlayController {
     let view: OverlayView
 
     var clock: () -> TimeInterval = { 0 }
+    var onSample: () -> Void = {}
     var onEvent: (TimelineEvent) -> Void = { _ in }
     /// The mark with this number was an accident after all.
     var onMarkDropped: (Int) -> Void = { _ in }
@@ -140,7 +141,9 @@ final class OverlayController {
         let t = clock()
         if recorded, t - lastSampleTime >= 0.1 {
             lastSampleTime = t
-            cursorSamples.append((t, normalize(local)))
+            let point = normalize(local)
+            if cursorSamples.last?.1 != point { cursorSamples.append((t, point)) }
+            onSample()
         }
     }
 

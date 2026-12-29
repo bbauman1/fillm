@@ -92,6 +92,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func cleanUp() {
+        guard session == nil, voiceNote == nil else { return }
         Task.detached(priority: .utility) { Output.cleanupOld() }
     }
 

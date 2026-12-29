@@ -60,7 +60,7 @@ enum Keyframes {
     }
 
     /// The most frames to save. Marks and the end frame are kept even beyond this.
-    static let maxFrames = Int.max // no limit
+    static let maxFrames = 60
     /// With more frames than this, they go into one PDF instead of separate images.
     static let maxSeparateImages = 19
     static let mergeWindow: TimeInterval = 1.0
@@ -71,6 +71,7 @@ enum Keyframes {
         func moment(_ id: LineID, _ line: TimeInterval, _ frame: TimeInterval) -> Moment {
             Moment(id: id, lineTime: line, frameTime: min(max(0, frame), last))
         }
+        let movingClicks = Set(motions.compactMap(\.click))
         var marks: [Moment] = [], clicks: [Moment] = [], clears: [TimeInterval] = []
         for (i, e) in events.enumerated() {
             switch e.kind {
@@ -78,7 +79,7 @@ enum Keyframes {
                 marks.append(moment(.mark(number), e.time, end + 0.2))
             case .click:
                 // What a click set in motion is shown by the motion instead.
-                if !motions.contains(where: { $0.click == i }) { clicks.append(moment(.click(i), e.time, e.time + 0.5)) }
+                if !movingClicks.contains(i) { clicks.append(moment(.click(i), e.time, e.time + 0.5)) }
             case .clearInk: clears.append(e.time)
             }
         }
@@ -86,16 +87,24 @@ enum Keyframes {
 
         // Marks first, then clicks, then speech. Marks and clicks go latest first, so
         // when several share a frame it is the one that shows all of them.
+        var buckets: [Int: [Int]] = [:]
         func merge(_ moments: [Moment], into frames: inout [Frame], blockedByClear: Bool = false) {
             for m in moments {
-                let match = frames.indices
-                    .filter { i in
-                        let t = frames[i].primary.frameTime
-                        return abs(t - m.frameTime) <= mergeWindow
-                            && !(blockedByClear && clears.contains { $0 > m.frameTime && $0 <= t })
+                let key = Int(m.frameTime / mergeWindow)
+                var match: Int?, distance = mergeWindow
+                for bucket in (key - 1)...(key + 1) {
+                    for i in buckets[bucket] ?? [] {
+                        let time = frames[i].primary.frameTime, gap = abs(time - m.frameTime)
+                        guard gap < distance || (gap == distance && i < (match ?? Int.max)) else { continue }
+                        if blockedByClear && clears.contains(where: { $0 > m.frameTime && $0 <= time }) { continue }
+                        match = i
+                        distance = gap
                     }
-                    .min { abs(frames[$0].primary.frameTime - m.frameTime) < abs(frames[$1].primary.frameTime - m.frameTime) }
-                if let match { frames[match].moments.append(m) } else { frames.append(Frame(moments: [m])) }
+                }
+                if let match { frames[match].moments.append(m) } else {
+                    buckets[key, default: []].append(frames.count)
+                    frames.append(Frame(moments: [m]))
+                }
             }
         }
         var frames: [Frame] = []
@@ -109,10 +118,11 @@ enum Keyframes {
         if lastFrame.map({ duration - $0 > endGap }) ?? true {
             frames.append(Frame(moments: [moment(.end, duration, duration)]))
         }
+        var shownClicks = Set<Int>()
         for (i, motion) in motions.enumerated() {
             var frame = Frame(moments: [moment(.motion(i), motion.start, motion.settled)])
             frame.motion = motion
-            if let click = motion.click, motions.firstIndex(where: { $0.click == click }) == i { frame.moments.append(moment(.click(click), events[click].time, motion.settled)) }
+            if let click = motion.click, shownClicks.insert(click).inserted { frame.moments.append(moment(.click(click), events[click].time, motion.settled)) }
             frames.append(frame)
         }
         return frames.sorted { $0.primary.frameTime < $1.primary.frameTime }
@@ -121,12 +131,13 @@ enum Keyframes {
     /// Turns quick clicks in one spot with no visible effect in between into one event.
     /// Returns the new events, and the motions pointing at them.
     static func collapseClicks(_ events: [TimelineEvent], motions: [Motion]) -> ([TimelineEvent], [Motion]) {
-        var out: [TimelineEvent] = [], newIndex: [Int] = [], lastClick = 0.0
+        var out: [TimelineEvent] = [], newIndex: [Int] = [], lastClick = 0.0, nextMotion = 0
         for e in events {
             if case let .click(p, count) = e.kind {
+                while nextMotion < motions.count, motions[nextMotion].end <= lastClick { nextMotion += 1 }
                 if let previous = out.last, case let .click(q, n) = previous.kind,
                    e.time - lastClick <= 1, hypot(p.x - q.x, p.y - q.y) < 0.03,
-                   !motions.contains(where: { $0.end > lastClick && $0.start <= e.time }) {
+                   nextMotion == motions.count || motions[nextMotion].start > e.time {
                     out[out.count - 1] = TimelineEvent(time: previous.time, kind: .click(q, count: n + count))
                 } else {
                     out.append(e)
@@ -250,7 +261,8 @@ enum Keyframes {
     static func choose(events: [TimelineEvent], speech: [SpeechSegment], motions: [Motion],
                        cursorSamples: [(TimeInterval, CGPoint)], duration: TimeInterval,
                        video: URL, maxFrames: Int = maxFrames) async -> (kept: [Candidate], dropped: [Frame]) {
-        let planned = plan(events: events, speech: speech, motions: motions, duration: duration)
+        let all = plan(events: events, speech: speech, motions: motions, duration: duration)
+        let (planned, skipped) = shortlist(all, budget: maxFrames)
         // Motions also need a thumbnail from before they started, so that repeats can be recognized.
         let times = planned.map(\.primary.frameTime) + planned.map { $0.motion?.before ?? $0.primary.frameTime }
         let needed = times.indices.filter { $0 < planned.count || planned[$0 - planned.count].motion != nil }
@@ -259,9 +271,39 @@ enum Keyframes {
         }
         let thumbnails = Dictionary(uniqueKeysWithValues: made.map { (needed[$0.key], $0.value) })
         let pointing = speech.indices.filter { speech[$0].text.range(of: pointingWords, options: [.regularExpression, .caseInsensitive]) != nil }
-        return limit(dedupe(planned.enumerated().map { i, frame in
+        let picked = limit(dedupe(planned.enumerated().map { i, frame in
             Candidate(frame: frame, thumbnail: thumbnails[i], before: thumbnails[i + planned.count])
         }, pointing: Set(pointing)), to: maxFrames)
+        return (picked.kept, picked.dropped + skipped)
+    }
+
+    /// Bound video seeks before decoding thumbnails. Spread candidates across the
+    /// timeline and retain all annotations and the final state, even beyond budget.
+    static func shortlist(_ frames: [Frame], budget: Int) -> ([Frame], [Frame]) {
+        let count = max(120, min(budget, maxFrames) * 4)
+        guard frames.count > count else { return (frames, []) }
+        var keep = Set<Int>()
+        var slots = [Int?](repeating: nil, count: count)
+        func priority(_ frame: Frame) -> Int {
+            switch frame.primary.id {
+            case .click: return 3
+            case .motion: return frame.motion?.isMinor == true ? 0 : 2
+            case .say: return 1
+            case .mark, .end: return 4
+            }
+        }
+        for (i, frame) in frames.enumerated() {
+            if priority(frame) == 4 { keep.insert(i); continue }
+            let slot = i * count / frames.count
+            if let old = slots[slot], priority(frames[old]) >= priority(frame) { continue }
+            slots[slot] = i
+        }
+        keep.formUnion(slots.compactMap { $0 })
+        var chosen: [Frame] = [], skipped: [Frame] = []
+        for (i, frame) in frames.enumerated() {
+            if keep.contains(i) { chosen.append(frame) } else { skipped.append(frame) }
+        }
+        return (chosen, skipped)
     }
 
     /// Finds the key moments of a finished recording and makes a still of each.

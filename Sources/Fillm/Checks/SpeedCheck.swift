@@ -22,6 +22,43 @@ enum SpeedCheck {
         say("model \(CohereModel.shared.state) after \(ms(ready))")
         guard CohereModel.shared.state == .ready else { return }
 
+        if UserDefaults.standard.bool(forKey: "draft") {
+            let style = WritingStyle()
+            await Rewriter.warmUp()
+            for path in files {
+                for pause in [0.0, 0.8] {
+                    let file = try AVAudioFile(forReading: URL(fileURLWithPath: path))
+                    let draft = VoiceDraft(style: style)
+                    let transcriber = LiveTranscriber(draft: draft)
+                    await transcriber.prepare()
+                    let start = Date(), rate = file.processingFormat.sampleRate
+                    let length = Double(file.length) / rate
+                    var time = 0.0
+                    while time < length + pause, let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 1024) {
+                        if file.framePosition < file.length { try file.read(into: buffer, frameCount: 1024) }
+                        else {
+                            buffer.frameLength = 1024
+                            buffer.floatChannelData?[0].update(repeating: 0, count: 1024)
+                        }
+                        transcriber.append(buffer, at: time)
+                        time += Double(buffer.frameLength) / rate
+                        let ahead = time - Date().timeIntervalSince(start)
+                        if ahead > 0 { try await Task.sleep(for: .seconds(ahead)) }
+                    }
+                    let stopped = Date()
+                    guard await transcriber.waitUntilReady(timeout: 4) else { return say("FAIL transcriber not ready") }
+                    let heard = VoiceNote.join(await transcriber.finish().map(\.text))
+                    guard !heard.isEmpty else { return say("FAIL no words") }
+                    let speech = Date().timeIntervalSince(stopped)
+                    let result = await draft.finish(heard, using: style)
+                    let wait = Date().timeIntervalSince(stopped)
+                    let (old, rewrite) = await timed { await Rewriter.rewrite(style.tidy(heard), style: style) }
+                    say("\(URL(fileURLWithPath: path).lastPathComponent) pause \(pause): speech \(ms(speech)), stop to text \(ms(wait)), serial \(ms(speech + rewrite)), characters \(heard.count) -> \(result.count), same as serial: \(result == style.format(old ?? heard))")
+                }
+            }
+            return
+        }
+
         for round in 1...3 {
             let (_, took) = try await timed { try await CohereBackend.loadModels() }
             say("load \(round): \(ms(took))")

@@ -45,6 +45,9 @@ final class LiveTranscriber: Sendable {
     }
 
     private let state = Mutex(State())
+    private let draft: VoiceDraft?
+
+    init(draft: VoiceDraft? = nil) { self.draft = draft }
 
     var failure: String? { state.withLock { $0.failure } }
     /// Whether whoever recorded had to wait for the model to be downloaded.
@@ -89,7 +92,7 @@ final class LiveTranscriber: Sendable {
             if abandoned { return nil }
             switch await CohereModel.shared.state {
             case .ready:
-                let cohere = CohereBackend()
+                let cohere = CohereBackend(draft: draft)
                 try await cohere.prepare()
                 return cohere
             case .off: return try await apple("there is no speech model on this Mac")
