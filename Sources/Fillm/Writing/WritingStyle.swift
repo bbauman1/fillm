@@ -191,12 +191,15 @@ struct WritingStyle: Codable, Hashable, Sendable {
         return language == .english || (recognizer.languageHypotheses(withMaximum: 3)[.english] ?? 0) > 0.3
     }
 
+    /// A dot that begins a name, like in .env, ./scripts or ../evals, and doesn't end a sentence.
+    private static let nameDot = #"\.(?=\.?[\p{L}\p{N}_/-])"#
+
     static func neat(_ text: String) -> String {
         text.swapping(#"\s+"#, with: " ")
-            .swapping(#"\s+([,.!?;:])"#, with: "$1")
+            .swapping(#"\s+(?!"# + nameDot + #")([,.!?;:])"#, with: "$1")
             .swapping(#",(\s*,)+"#, with: ",")
             .swapping(#"([.!?…])\s*[,;:]"#, with: "$1")
-            .swapping(#"[,;:]\s*([.!?])"#, with: "$1")
+            .swapping(#"[,;:]\s*(?!"# + nameDot + #")([.!?])"#, with: "$1")
             .swapping(#"^(?:[\s,;:]|\.(?![\p{L}\p{N}_/.-]))+"#, with: "")
             .trimmingCharacters(in: .whitespaces)
     }
