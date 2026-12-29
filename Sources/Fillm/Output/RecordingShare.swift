@@ -3,6 +3,7 @@ import AppKit
 /// A prompt can be pasted as text, with local references, or with actual attachments.
 /// Detailed output and explicit file copies still use the original export.
 struct RecordingShare: Sendable {
+    static let t3Bundle = "com.t3tools.t3code"
     let text: String
     let attachments: [URL]
     let pathsOnly: Bool
@@ -10,13 +11,14 @@ struct RecordingShare: Sendable {
     init?(_ recording: Recording, for bundle: String?, copyAs: PasteStyle, includeVideo: Bool) {
         guard let prompt = recording.prompt, copyAs != .files else { return nil }
         pathsOnly = copyAs.usesText(for: bundle)
-        let local = pathsOnly || (bundle == "com.t3tools.t3code" && prompt.style == .smart)
+        let local = pathsOnly || (bundle == Self.t3Bundle && prompt.style == .smart)
         // Don't drop any narration or marks if a short prompt can't cover the recording.
         guard !prompt.needsTimeline || local else { return nil }
         let exists = { (url: URL) in FileManager.default.fileExists(atPath: url.path) }
         guard prompt.images.allSatisfy(exists) else { return nil }
         var body = prompt.text
-        if pathsOnly, !prompt.images.isEmpty {
+        // Keep the actual pictures reachable even if only the text reaches the local agent.
+        if local, !prompt.images.isEmpty {
             body += "\nPictures:\n" + prompt.images.map(\.path).joined(separator: "\n")
         }
         if local, prompt.style == .smart || prompt.needsTimeline {
@@ -52,7 +54,8 @@ struct RecordingShare: Sendable {
     @MainActor
     func attach(to board: NSPasteboard, after count: Int, stillFocused: () -> Bool, paste: (Int) async -> Bool) async -> Bool {
         try? await Task.sleep(for: .milliseconds(220))
-        guard !Task.isCancelled, stillFocused(), board.changeCount == count, copyAttachments(to: board) else { return false }
+        guard !Task.isCancelled, board.changeCount == count, stillFocused(),
+              board.changeCount == count, copyAttachments(to: board) else { return false }
         return await paste(board.changeCount)
     }
 

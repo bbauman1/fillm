@@ -34,7 +34,7 @@ Choose **Settings › Sharing › Recording prompt**.
 
 Smart and Concise clean up speech locally. Auto-paste puts editable text into the chat first, then pastes the attachments. It never presses Send. Switching apps or copying something else between pastes cancels the second paste. For manual paste, **⌘V** includes pictures in editors that accept inline images. If you only get text, hover over the pill, press **⌘I**, then paste again.
 
-With **Automatic** selected, Smart prompts in T3 Code also include local paths to the full timeline and video. Terminals get the prompt and picture paths on one line, with the same extra paths in Smart mode. Other chats get no local paths. **Always Text with File Paths** uses the terminal format in any app. Local paths work only while the files are available on that Mac. If a prompt would leave out speech or a Smart prompt cannot fit all the marks, Fillm points to the full timeline locally or shares the Detailed export in other chats.
+With **Automatic** selected, Smart prompts in T3 Code also include local paths to the selected pictures, full timeline and video. When pasting into the timeline moves focus to the composer, Fillm checks that the same window contains your prompt before attaching pictures. Terminals get the prompt and picture paths on one line, with the same extra paths in Smart mode. Other chats get no local paths. **Always Text with File Paths** uses the terminal format in any app. Local paths work only while the files are available on that Mac. If a prompt would leave out speech or a Smart prompt cannot fit all the marks, Fillm points to the full timeline locally or shares the Detailed export in other chats.
 
 ### The full recording
 
