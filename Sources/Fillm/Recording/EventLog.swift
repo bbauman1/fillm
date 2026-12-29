@@ -67,10 +67,13 @@ struct EventLog: Codable {
         events += clicks.map { TimelineEvent(time: $0.time, kind: .click(CGPoint(x: $0.x, y: $0.y))) }
         events += inkCleared.map { TimelineEvent(time: $0, kind: .clearInk) }
         events.sort { $0.time < $1.time }
+        var clicksByTime: [TimeInterval: Int] = [:]
+        for (i, event) in events.enumerated() {
+            if case .click = event.kind, clicksByTime[event.time] == nil { clicksByTime[event.time] = i }
+        }
         let motions = motions.map { m -> Motion in
-            var motion = Motion(before: m.before, changes: m.changes, settled: m.settled, bounds: m.bounds, click: m.click.flatMap { time in
-                events.firstIndex { if case .click = $0.kind { return $0.time == time } else { return false } }
-            })
+            var motion = Motion(before: m.before, changes: m.changes, settled: m.settled, bounds: m.bounds,
+                                click: m.click.flatMap { clicksByTime[$0] })
             motion.isHover = m.hover ?? false
             return motion
         }

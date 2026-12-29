@@ -41,7 +41,8 @@ final class CohereBackend: TranscriberBackend {
         var cutter = SpeechCutter()
         var model: Swift.Result<Loaded, any Error>?
         /// One piece after the other.
-        var last: Task<[Result], Never>?
+        var last: Task<Void, Never>?
+        var results: [Result] = []
         var gaveUp = false
         var note: String?
         var early: Early?
@@ -50,6 +51,10 @@ final class CohereBackend: TranscriberBackend {
     }
 
     private let state = Mutex(State())
+    private let draft: VoiceDraft?
+
+    init(draft: VoiceDraft? = nil) { self.draft = draft }
+
     private static let guessing = Mutex(true)
 
     static var guesses: Bool {
@@ -117,10 +122,12 @@ final class CohereBackend: TranscriberBackend {
         let piece = Piece(start: began, samples: Array(s.samples[..<s.seen])), last = s.last
         s.busy += 1
         let task = Task.detached(priority: .userInitiated) { [weak self] in
-            let results = await last?.value ?? []
+            await last?.value
             guard let self else { return Result() }
             defer { state.withLock { $0.busy -= 1 } }
-            return await transcribe(piece, after: results.last)
+            let result = await transcribe(piece, after: state.withLock { $0.results.last })
+            await draft?.receive(result.lines, confirmed: false)
+            return result
         }
         s.early = Early(count: s.seen, limit: s.cutter.pauseLevel, sound: s.cutter.sound, task: task)
     }
@@ -128,25 +135,32 @@ final class CohereBackend: TranscriberBackend {
     /// The first `count` samples are a piece.
     private func take(_ count: Int, spoken: Bool, from s: inout State) {
         guard let began = s.start else { return }
+        let before = s.last
         if let early = s.early, early.count <= count {
-            let before = s.last, guessed = early.task
-            s.last = Task.detached(priority: .userInitiated) { await (before?.value ?? []) + [guessed.value] }
-            s.early = nil
+            s.last = Task.detached(priority: .userInitiated) { [weak self] in
+                await before?.value
+                await self?.commit(early.task.value)
+            }
         } else if spoken {
-            let piece = Piece(start: began, samples: Array(s.samples[..<count])), before = s.last
+            let piece = Piece(start: began, samples: Array(s.samples[..<count]))
             s.busy += 1
             s.last = Task.detached(priority: .userInitiated) { [weak self] in
-                var results = await before?.value ?? []
-                guard let self else { return results }
+                await before?.value
+                guard let self else { return }
                 defer { state.withLock { $0.busy -= 1 } }
-                results.append(await transcribe(piece, after: results.last))
-                return results
+                let result = await transcribe(piece, after: state.withLock { $0.results.last })
+                await commit(result)
             }
         }
         s.early = nil
         s.samples.removeFirst(count)
         s.seen -= count
         s.start = began + Double(count) / SpeechSound.rate
+    }
+
+    private func commit(_ result: Result) async {
+        state.withLock { $0.results.append(result) }
+        await draft?.receive(result.lines, confirmed: true)
     }
 
     private func cutRest(_ s: inout State) {
@@ -206,7 +220,8 @@ final class CohereBackend: TranscriberBackend {
         // and giving up would lose what was said.
         for _ in 0..<1200 where last != nil && state.withLock({ $0.model == nil }) { try? await Task.sleep(for: .milliseconds(50)) }
         state.withLock { $0.gaveUp = true }
-        let results = await last?.value ?? []
+        await last?.value
+        let results = state.withLock { $0.results }
         let note = Self.note(results)
         state.withLock { $0.note = note }
         return results.flatMap(\.lines)

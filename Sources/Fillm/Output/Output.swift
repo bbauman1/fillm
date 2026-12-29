@@ -60,11 +60,13 @@ enum Output {
     /// Only deletes recordings, and only in the app's own folder. Saved copies are elsewhere.
     static func cleanupOld(in root: URL = cacheRoot, days: Int = Settings.shared.keepDays) {
         let fm = FileManager.default
-        guard let items = try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: [.creationDateKey]) else { return }
+        guard let items = try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: [.creationDateKey, .contentModificationDateKey]) else { return }
         let cutoff = Date().addingTimeInterval(-Double(days) * 24 * 3600)
         for item in items where item.lastPathComponent.hasPrefix("feedback-") || item.lastPathComponent.hasPrefix("voice-") || item.lastPathComponent.hasPrefix(Screenshot.prefix) {
-            let created = (try? item.resourceValues(forKeys: [.creationDateKey]).creationDate) ?? .distantFuture
-            if created < cutoff { try? fm.removeItem(at: item) }
+            // The folder is created at the start. The last files arrive when recording ends.
+            guard let dates = try? item.resourceValues(forKeys: [.creationDateKey, .contentModificationDateKey]),
+                  let created = dates.creationDate, max(created, dates.contentModificationDate ?? created) < cutoff else { continue }
+            try? fm.removeItem(at: item)
         }
     }
 

@@ -71,6 +71,12 @@ final class RecordingSession {
 
         let recorder = self.recorder
         overlay.clock = { recorder.elapsed }
+        overlay.onSample = { [weak self] in
+            guard let self else { return }
+            let size = self.area?.size ?? self.screen.frame.size
+            recorder.updateOverlay(MotionDetector.Mask(screen: size, events: Array(self.events.suffix(64)),
+                                                       cursorSamples: Array(self.overlay.cursorSamples.suffix(24)), inkFade: self.overlay.view.fadeAfter))
+        }
         overlay.onEvent = { [weak self] e in
             self?.events.append(e)
             if case .mark = e.kind { self?.onStroke?() }
@@ -197,17 +203,16 @@ final class RecordingSession {
         let events = self.events, cursorSamples = overlay.cursorSamples, inkFade = overlay.view.fadeAfter
         let motionTask = Task.detached(priority: .userInitiated) { () -> [Motion] in
             guard let output else { return [] }
+            var live = output.motion
+            let mask = MotionDetector.Mask(screen: output.size, events: events, cursorSamples: cursorSamples, inkFade: inkFade)
+            if let motions = live.finish(duration: output.duration, mask: mask) { return motions }
             return await MotionDetector.find(in: output.url, duration: output.duration, screen: output.size, events: events,
                                              cursorSamples: cursorSamples, inkFade: inkFade)
         }
         let style = Settings.shared.writingStyle
         let (heard, note) = await words()
         laps.lap("words")
-        let speech = heard.compactMap { line -> SpeechSegment? in
-            var line = line
-            line.text = style.forRecording(line.text)
-            return line.text.isEmpty ? nil : line
-        }
+        let speech = await Self.clean(heard, using: style)
         if isCanceled {
             _ = await motionTask.value
             removeFolder()
@@ -233,10 +238,35 @@ final class RecordingSession {
         bar.step(.packing)
         let motions = await motionTask.value
         laps.lap("motion")
-        EventLog(transcript, motions: motions, inkFade: inkFade).write(to: folder.appendingPathComponent("\(stem)-events.json"))
+        let log = Task.detached(priority: .userInitiated) { [transcript, stem] in
+            EventLog(transcript, motions: motions, inkFade: inkFade).write(to: folder.appendingPathComponent("\(stem)-events.json"))
+        }
         let made = await Output.make(transcript, motions: motions, video: output.url, folder: folder, stem: stem)
+        await log.value
         laps.lap("pictures")
         return made
+    }
+
+    /// Keep a few batches in flight on a long transcript, preserving the original order and times.
+    @concurrent
+    static func clean(_ heard: [SpeechSegment], using style: WritingStyle) async -> [SpeechSegment] {
+        guard style.recordings, !heard.isEmpty else { return heard }
+        let count = max(256, (heard.count + 3) / 4)
+        return await withTaskGroup(of: (Int, [SpeechSegment]).self) { group in
+            for start in stride(from: 0, to: heard.count, by: count) {
+                group.addTask {
+                    let part = heard[start..<min(start + count, heard.count)]
+                    return (start, part.compactMap { line in
+                        var line = line
+                        line.text = style.forRecording(line.text)
+                        return line.text.isEmpty ? nil : line
+                    })
+                }
+            }
+            var batches: [(Int, [SpeechSegment])] = []
+            for await batch in group { batches.append(batch) }
+            return batches.sorted { $0.0 < $1.0 }.flatMap { $0.1 }
+        }
     }
 
     /// Goes on without the words, if it's waiting for the speech model.

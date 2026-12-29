@@ -24,6 +24,7 @@ actor Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
         let duration: TimeInterval
         let size: CGSize
         let fps: Int
+        let motion: MotionDetector.Live
     }
 
     typealias OnMicBuffer = @Sendable (AVAudioPCMBuffer, TimeInterval) -> Void
@@ -59,6 +60,14 @@ actor Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
     private var url: URL?
     private var size: CGSize = .zero
     private var fps = 10
+    private var motion = MotionDetector.Live()
+    private nonisolated let overlay = Mutex<MotionDetector.Mask?>(nil)
+    nonisolated func updateOverlay(_ mask: MotionDetector.Mask) {
+        overlay.withLock { $0 = mask }
+    }
+
+    private var lastSpaceCheck = -Double.infinity
+    private var reportedFailure = false
     private var finished = false
     private var pretending: (any DispatchSourceTimer)?
 
@@ -151,7 +160,7 @@ actor Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
         if microphone, let wanted = Microphones.preferred { config.microphoneCaptureDeviceID = wanted.uniqueID }
 
         let writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
-        writer.shouldOptimizeForNetworkUse = true // moov atom first: faster upload handling
+        writer.movieFragmentInterval = CMTime(seconds: 10, preferredTimescale: 600)
 
         let bitrate = max(250_000, Int(Double(ow * oh * preset.fps) * preset.bitsPerPixel))
         let videoSettings: [String: Any] = [
@@ -183,18 +192,18 @@ actor Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
         let audioInput = AVAssetWriterInput(mediaType: .audio, outputSettings: audioSettings)
         audioInput.expectsMediaDataInRealTime = true
 
-        guard writer.canAdd(videoInput), writer.canAdd(audioInput) else {
+        guard writer.canAdd(videoInput), !microphone || writer.canAdd(audioInput) else {
             throw RecorderError.writer("Could not configure the video encoder.")
         }
         writer.add(videoInput)
-        writer.add(audioInput)
+        if microphone { writer.add(audioInput) }
         guard writer.startWriting() else {
             throw writer.error ?? RecorderError.writer("Could not start writing the video.")
         }
 
         self.writer = writer
         self.videoInput = videoInput
-        self.audioInput = audioInput
+        self.audioInput = microphone ? audioInput : nil
         return config
     }
 
@@ -214,12 +223,32 @@ actor Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
         pretending = timer
     }
 
-    private static func pretendFrame(_ w: Int, _ h: Int, _ time: CMTime) -> CMSampleBuffer? {
+    /// Accelerate the media clock for the long recording checks, without accessing the display.
+    func pretendMovie(to url: URL, sound: Bool) async throws -> Output? {
+        _ = try makeWriter(w: 640, h: 400, to: url, preset: .balanced, microphone: sound)
+        let step = sound ? CMTime(value: 1, timescale: 10) : CMTime(value: 60, timescale: 1)
+        let frames = sound ? 1800 : 1441
+        for i in 0..<frames {
+            let time = CMTimeMultiply(step, multiplier: Int32(i))
+            let deadline = Date().addingTimeInterval(3)
+            while videoInput?.isReadyForMoreMediaData == false || audioInput?.isReadyForMoreMediaData == false {
+                guard Date() < deadline else { throw RecorderError.writer("Test writer stalled at frame \(i)") }
+                try await Task.sleep(for: .milliseconds(2))
+            }
+            guard let frame = Self.pretendFrame(640, 400, time, gray: Int32(40 + i * 83 % 170)) else { throw RecorderError.writer("No test frame") }
+            handle(frame, .screen)
+            if sound, let silence = Self.pretendSilence(time) { handle(silence, .microphone) }
+        }
+        progress.withLock { $0.pausedAt = CMTime(value: sound ? 180 : 86401, timescale: 1) }
+        return await stop()
+    }
+
+    static func pretendFrame(_ w: Int, _ h: Int, _ time: CMTime, gray: Int32 = 128) -> CMSampleBuffer? {
         var pixels: CVPixelBuffer?
         CVPixelBufferCreate(nil, w, h, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, [kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary, &pixels)
         guard let pixels, let format = try? CMVideoFormatDescription(imageBuffer: pixels) else { return nil }
         CVPixelBufferLockBaseAddress(pixels, [])
-        for plane in 0..<2 { memset(CVPixelBufferGetBaseAddressOfPlane(pixels, plane), 128, CVPixelBufferGetBytesPerRowOfPlane(pixels, plane) * CVPixelBufferGetHeightOfPlane(pixels, plane)) }
+        for plane in 0..<2 { memset(CVPixelBufferGetBaseAddressOfPlane(pixels, plane), plane == 0 ? gray : 128, CVPixelBufferGetBytesPerRowOfPlane(pixels, plane) * CVPixelBufferGetHeightOfPlane(pixels, plane)) }
         CVPixelBufferUnlockBaseAddress(pixels, [])
         guard let b = try? CMSampleBuffer(imageBuffer: pixels, formatDescription: format, sampleTiming: CMSampleTimingInfo(duration: .invalid, presentationTimeStamp: time, decodeTimeStamp: .invalid)) else { return nil }
         let info = CMSampleBufferGetSampleAttachmentsArray(b, createIfNecessary: true) as? [NSMutableDictionary]
@@ -230,6 +259,7 @@ actor Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
     static func pretendSilence(_ time: CMTime) -> CMSampleBuffer? {
         guard let format = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1), let pcm = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 4800) else { return nil }
         pcm.frameLength = 4800
+        pcm.floatChannelData?[0].update(repeating: 0, count: 4800)
         var buffer: CMSampleBuffer?, timing = CMSampleTimingInfo(duration: CMTime(value: 1, timescale: 48_000), presentationTimeStamp: time, decodeTimeStamp: .invalid)
         CMSampleBufferCreate(allocator: nil, dataBuffer: nil, dataReady: false, makeDataReadyCallback: nil, refcon: nil, formatDescription: format.formatDescription,
                              sampleCount: 4800, sampleTimingEntryCount: 1, sampleTimingArray: &timing, sampleSizeEntryCount: 0, sampleSizeArray: nil, sampleBufferOut: &buffer)
@@ -249,7 +279,7 @@ actor Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
         pretending = nil
         finished = true // appending after this would crash
         // It has failed if the disk is full.
-        guard let writer, writer.status == .writing, let videoInput, let audioInput, let start = startTime, let url else {
+        guard let writer, writer.status == .writing, let videoInput, let start = startTime, let url else {
             writer?.cancelWriting()
             return nil
         }
@@ -266,14 +296,14 @@ actor Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
             }
         }
         videoInput.markAsFinished()
-        audioInput.markAsFinished()
+        audioInput?.markAsFinished()
         writer.endSession(atSourceTime: end)
         await withCheckedContinuation { done in writer.finishWriting { done.resume() } }
         guard writer.status == .completed else {
             NSLog("Fillm: writer failed: \(String(describing: writer.error))")
             return nil
         }
-        return Output(url: url, duration: (end - start).seconds, size: size, fps: fps)
+        return Output(url: url, duration: (end - start).seconds, size: size, fps: fps, motion: motion)
     }
 
     // MARK: SCStreamOutput
@@ -300,11 +330,28 @@ actor Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
     }
 
     private func handle(_ arrived: CMSampleBuffer, _ type: SCStreamOutputType) {
-        guard !finished, arrived.isValid, let writer, writer.status == .writing else { return }
+        guard !finished, !reportedFailure, arrived.isValid, let writer else { return }
+        if writer.status == .failed {
+            reportedFailure = true
+            onError?(writer.error ?? RecorderError.writer("The video could not be saved."))
+            return
+        }
+        guard writer.status == .writing else { return }
         let state = progress.withLock { $0 }
         if state.pausedAt != nil { return }
         if let resumed = state.resumedAt, arrived.presentationTimeStamp < resumed { return }
         guard let sampleBuffer = state.skipped == .zero ? arrived : Self.moved(arrived, back: state.skipped) else { return }
+
+        let pts = sampleBuffer.presentationTimeStamp
+        // Leave room to finalize the movie and save the transcript and pictures.
+        if pts.seconds - lastSpaceCheck >= 15, let url {
+            lastSpaceCheck = pts.seconds
+            if let free = try? url.resourceValues(forKeys: [.volumeAvailableCapacityKey]).volumeAvailableCapacity, free < 512 * 1024 * 1024 {
+                reportedFailure = true
+                onError?(RecorderError.writer("Less than 512 MB of disk space is left."))
+                return
+            }
+        }
 
         switch type {
         case .screen:
@@ -315,20 +362,19 @@ actor Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
                   let status = SCFrameStatus(rawValue: rawStatus),
                   status == .complete
             else { return }
-            let pts = sampleBuffer.presentationTimeStamp
             if startTime == nil {
                 writer.startSession(atSourceTime: pts)
                 startTime = pts
                 progress.withLock { $0.start = pts }
             }
-            if videoInput.isReadyForMoreMediaData {
-                videoInput.append(sampleBuffer)
+            if videoInput.isReadyForMoreMediaData, videoInput.append(sampleBuffer), let startTime {
                 lastVideoBuffer = sampleBuffer
+                let mask = overlay.withLock { $0 } ?? MotionDetector.Mask(screen: size, events: [], cursorSamples: [], inkFade: 0)
+                motion.append(sampleBuffer, at: (pts - startTime).seconds, mask: mask)
             }
 
         case .microphone:
             guard let audioInput, let start = startTime else { return }
-            let pts = sampleBuffer.presentationTimeStamp
             guard pts >= start else { return }
             if audioInput.isReadyForMoreMediaData {
                 audioInput.append(sampleBuffer)
