@@ -23,6 +23,7 @@ enum Compact {
 
     struct Result {
         var images: [Data] = []
+        var frames: [Keyframes.Frame] = []
         /// What to look at for a transcript line, like "#3".
         var refs: [LineID: String] = [:]
         /// The sheet, from 0, that each numbered picture is on.
@@ -95,6 +96,7 @@ enum Compact {
         for (i, m) in moments.enumerated() {
             let own = wanted.indices.filter { wanted[$0].moment == i }.compactMap { j in pictures[j].map { (wanted[j].tile, $0) } }
             guard let image = compose(own, title: "#\(items.count + 1)  \(m.frame.label)") else { continue }
+            result.frames.append(m.frame)
             items.append(Item(number: items.count + 1, image: image))
             for moment in m.frame.moments { result.refs[moment.id] = "#\(items.count)" }
         }

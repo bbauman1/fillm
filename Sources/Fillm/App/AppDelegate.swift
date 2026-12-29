@@ -363,11 +363,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
             var outcome = AutoPaste.Outcome.copiedOnly, asText = false
             if let recording {
-                asText = Settings.shared.pasteStyle.usesText(for: target?.bundleIdentifier)
-                Output.copyToClipboard(recording, asText: asText, limit: PasteStyle.maxFiles(for: target?.bundleIdentifier))
-                if mayPaste { outcome = await AutoPaste.paste(into: target, onlyIfInFront: s.waited) }
+                (outcome, asText) = await deliver(recording, into: target, mayPaste: mayPaste, waited: s.waited)
                 s.laps.lap("paste")
-                if asText, case .pasted = outcome, Settings.shared.pasteStyle == .automatic { restoreFiles(of: recording) }
             }
             appLog.notice("recording done: \(s.laps.text, privacy: .public)")
             session = nil
@@ -379,7 +376,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 showError("Nothing was recorded", stopError ?? RecorderError.writer("The video could not be saved. Check that your disk isn't full, then try again."))
                 return
             }
-            showResult(recording, outcome, asText: asText, problem: s.transcriptionProblem, in: s.bar)
+            showResult(recording, outcome, asText: asText, problem: s.transcriptionProblem, bundle: target?.bundleIdentifier, in: s.bar)
             if let stopError {
                 showError("The recording stopped early", RecorderError.writer("What you recorded until then was copied.\n\n\(stopError.localizedDescription)"))
             }
@@ -445,13 +442,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
             do {
                 let recording = try await RecordingLibrary.open(item)
-                let asText = Settings.shared.pasteStyle.usesText(for: app)
-                Output.copyToClipboard(recording, asText: asText, limit: PasteStyle.maxFiles(for: app))
-                let outcome = await AutoPaste.paste(into: target, always: true)
-                if asText, case .pasted = outcome, Settings.shared.pasteStyle == .automatic { restoreFiles(of: recording) }
+                let (outcome, asText) = await deliver(recording, into: target, always: true)
                 if case .pasted = outcome, quiet { return }
                 let bar = FloatingBar(screen: NSScreen.main ?? NSScreen.screens[0], onStop: {})
-                showResult(recording, outcome, asText: asText, in: bar)
+                showResult(recording, outcome, asText: asText, bundle: target?.bundleIdentifier, in: bar)
                 bar.show()
             } catch {
                 showError("Couldn't open that recording", error)
@@ -531,8 +525,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guideIsDone(false)
     }
 
-    /// Puts the files on the clipboard once the terminal has read the text, so that
-    /// pasting again works in any app.
+    private func deliver(_ recording: Recording, into target: NSRunningApplication?, mayPaste: Bool = true,
+                         waited: Bool = false, always: Bool = false) async -> (AutoPaste.Outcome, Bool) {
+        let bundle = target?.bundleIdentifier
+        guard let share = recording.share(for: bundle) else {
+            let asText = recording.copy(for: bundle)
+            let outcome = mayPaste ? await AutoPaste.paste(into: target, onlyIfInFront: waited, always: always) : .copiedOnly
+            if asText, case .pasted = outcome, Settings.shared.pasteStyle == .automatic { restoreFiles(of: recording) }
+            return (outcome, asText)
+        }
+        let board = Output.pasteboard
+        let auto = mayPaste && (always || Settings.shared.autoPaste)
+        share.copy(to: board, rich: !auto || !Permissions.canPaste || target == nil)
+        guard auto else { return (.copiedOnly, share.pathsOnly) }
+        let count = board.changeCount
+        let field = Permissions.canPaste && !share.attachments.isEmpty ? target.flatMap(AutoPaste.focus) : nil
+        let outcome = await AutoPaste.paste(into: target, onlyIfInFront: true, always: always, changeCount: count, field: field)
+        guard case .pasted = outcome, let target else { return (outcome, share.pathsOnly) }
+        if share.pathsOnly {
+            if Settings.shared.pasteStyle == .automatic { restoreFiles(of: recording) }
+        } else if !share.attachments.isEmpty {
+            // Most chat composers take either files or text from a paste. Give the
+            // first event time to read its text, then attach to that same editor.
+            let attached = await share.attach(to: board, after: count, stillFocused: {
+                AutoPaste.isFrontmost(target) && (field == nil || field == AutoPaste.focus(in: target))
+            }) { files in
+                let result = await AutoPaste.paste(into: target, onlyIfInFront: true, always: always, changeCount: files, field: field)
+                if case .pasted = result { return true }
+                return false
+            }
+            if !attached { return (.promptOnly, false) }
+        }
+        return (outcome, share.pathsOnly)
+    }
+
     private func restoreFiles(of recording: Recording) {
         let count = Output.pasteboard.changeCount
         Task { @MainActor in
@@ -542,9 +568,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    private func showResult(_ recording: Recording, _ outcome: AutoPaste.Outcome, asText: Bool, problem: String? = nil, in bar: FloatingBar) {
+    private func showResult(_ recording: Recording, _ outcome: AutoPaste.Outcome, asText: Bool, problem: String? = nil, bundle: String?, in bar: FloatingBar) {
         adopt(bar)
-        bar.show(recording, outcome: outcome, asText: asText, problem: problem)
+        bar.show(recording, outcome: outcome, asText: asText, problem: problem, bundle: bundle)
     }
 
     private func adopt(_ bar: FloatingBar, voiceNote: Bool = false) {
@@ -779,13 +805,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         let app = AutoPaste.currentTarget()?.bundleIdentifier
         withRecording(sender) { r in
-            let asText = Settings.shared.pasteStyle.usesText(for: app)
-            Output.copyToClipboard(r, asText: asText, limit: PasteStyle.maxFiles(for: app))
+            let asText = r.copy(for: app)
             // Shows that it's done, and offers the other ways to copy.
             // Not over the controls of a recording.
             guard self.session == nil, self.voiceNote == nil else { return }
             let bar = FloatingBar(screen: NSScreen.main ?? NSScreen.screens[0], onStop: {})
-            self.showResult(r, .copiedOnly, asText: asText, in: bar)
+            self.showResult(r, .copiedOnly, asText: asText, bundle: app, in: bar)
             bar.show()
         }
     }

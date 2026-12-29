@@ -227,13 +227,20 @@ final class FloatingBar {
         model.waiting = waiting
     }
 
-    func show(_ recording: Recording, outcome: AutoPaste.Outcome, asText: Bool, problem: String? = nil) {
+    func show(_ recording: Recording, outcome: AutoPaste.Outcome, asText: Bool, problem: String? = nil, bundle: String? = nil) {
+        let share = recording.share(for: bundle)
         let d = Int(recording.duration.rounded()), n = recording.frameURLs.count
         switch outcome {
-        case .pasted(let app): showPasted(app)
+        case .pasted(let app):
+            showPasted(app)
+            if let share, !share.attachments.isEmpty { model.detail = "Prompt and attachments" }
+        case .promptOnly:
+            model.title = "Pasted the prompt"
+            model.detail = "Copy attachments with ⌘I"
         case .needsPermission, .copiedOnly:
             model.title = "Copied. Paste with ⌘V"
-            model.detail = asText ? "As text, for a terminal" : String(format: "%d:%02d", d / 60, d % 60) + (n == 0 ? "" : ", \(n) picture\(n == 1 ? "" : "s")")
+            model.detail = asText ? "Text with file paths" : String(format: "%d:%02d", d / 60, d % 60) + (n == 0 ? "" : ", \(n) picture\(n == 1 ? "" : "s")")
+            if let share, !share.attachments.isEmpty { model.detail = "Attachments with ⌘I" }
         }
         if problem != nil {
             model.warning = true
@@ -244,9 +251,14 @@ final class FloatingBar {
 
         let command = UInt32(cmdKey), model = model
         var actions: [BarModel.Action] = [
-            .init(symbol: "doc.on.doc", title: "Copy Again", keys: "⌘C", keyCode: kVK_ANSI_C, modifiers: command) {
-                Output.copyToClipboard(recording, asText: false)
-                model.title = "Copied the files"
+            .init(symbol: "doc.on.doc", title: share == nil ? "Copy Again" : "Copy Prompt", keys: "⌘C", keyCode: kVK_ANSI_C, modifiers: command) {
+                if let share {
+                    share.copy(to: Output.pasteboard, rich: false)
+                    model.title = "Copied the prompt"
+                } else {
+                    Output.copyToClipboard(recording, asText: false)
+                    model.title = "Copied the files"
+                }
             },
             .init(symbol: "text.alignleft", title: "Copy as Text", keys: "⌘T", keyCode: kVK_ANSI_T, modifiers: command) {
                 Output.copyToClipboard(recording, asText: true)
@@ -261,9 +273,14 @@ final class FloatingBar {
             },
             closing,
         ]
+        if let share, !share.attachments.isEmpty {
+            actions.insert(.init(symbol: "photo.on.rectangle", title: "Copy Attachments", keys: "⌘I", keyCode: kVK_ANSI_I, modifiers: command) {
+                model.title = share.copyAttachments(to: Output.pasteboard) ? "Copied attachments" : "Attachments unavailable"
+            }, at: 1)
+        }
         if case .needsPermission = outcome { actions.insert(turnOnPasting, at: 0) }
         if let problem {
-            actions.insert(.init(symbol: "waveform.slash", title: "Why Is My Voice Missing?", keys: "⌘I", keyCode: kVK_ANSI_I, modifiers: command) { [weak self] in self?.onProblem(problem) }, at: 0)
+            actions.insert(.init(symbol: "waveform.slash", title: "Why Is My Voice Missing?", keys: "⌘M", keyCode: kVK_ANSI_M, modifiers: command) { [weak self] in self?.onProblem(problem) }, at: 0)
         }
         showResult(actions)
 
@@ -293,7 +310,7 @@ final class FloatingBar {
             }, at: 0)
             switch outcome {
             case .pasted(let app): showPasted(app)
-            case .needsPermission, .copiedOnly:
+            case .needsPermission, .copiedOnly, .promptOnly:
                 model.title = "Copied. Paste with ⌘V"
                 let words = note.text.split(whereSeparator: \.isWhitespace).count
                 model.detail = "\(words) word\(words == 1 ? "" : "s")"
@@ -322,7 +339,7 @@ final class FloatingBar {
     func show(_ shot: Screenshot, outcome: AutoPaste.Outcome, asText: Bool) {
         switch outcome {
         case .pasted(let app): showPasted(app)
-        case .needsPermission, .copiedOnly:
+        case .needsPermission, .copiedOnly, .promptOnly:
             model.title = "Copied. Paste with ⌘V"
             model.detail = asText ? "As a file path, for a terminal" : "Your screenshot"
         }

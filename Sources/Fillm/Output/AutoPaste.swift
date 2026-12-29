@@ -7,6 +7,7 @@ import Carbon
 enum AutoPaste {
     enum Outcome {
         case pasted(appName: String)
+        case promptOnly
         case needsPermission
         case copiedOnly
     }
@@ -22,7 +23,7 @@ enum AutoPaste {
 
     /// Call after the files are on the clipboard. With `onlyIfInFront`, it doesn't pull you back
     /// from another app, for when it took a while.
-    static func paste(into target: NSRunningApplication?, onlyIfInFront: Bool = false, always: Bool = false) async -> Outcome {
+    static func paste(into target: NSRunningApplication?, onlyIfInFront: Bool = false, always: Bool = false, changeCount: Int? = nil, field: AXUIElement? = nil) async -> Outcome {
         guard always || Settings.shared.autoPaste else { return .copiedOnly }
         // Checked every time, as it can be turned off while the app runs.
         guard Permissions.canPaste else {
@@ -39,17 +40,19 @@ enum AutoPaste {
             target.activate()
             try? await Task.sleep(for: .milliseconds(150))
         }
-        guard await press(kVK_ANSI_V, in: target) else { return .copiedOnly }
+        guard await press(kVK_ANSI_V, in: target, changeCount: changeCount, field: field) else { return .copiedOnly }
         return .pasted(appName: target.localizedName ?? "the app")
     }
 
-    static func press(_ key: Int, in target: NSRunningApplication) async -> Bool {
+    static func press(_ key: Int, in target: NSRunningApplication, changeCount: Int? = nil, field: AXUIElement? = nil) async -> Bool {
         // The stop shortcut's own ⌥⇧ would turn ⌘V into another shortcut.
         for _ in 0..<20 where !NSEvent.modifierFlags.isDisjoint(with: [.command, .option, .shift, .control]) {
             try? await Task.sleep(for: .milliseconds(50))
         }
         // Never paste into a different app than the one that was in front.
-        guard isFrontmost(target), NSEvent.modifierFlags.isDisjoint(with: [.command, .option, .shift, .control]),
+        guard field == nil || field == focus(in: target),
+              changeCount == nil || Output.pasteboard.changeCount == changeCount,
+              isFrontmost(target), NSEvent.modifierFlags.isDisjoint(with: [.command, .option, .shift, .control]),
               let down = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(key), keyDown: true),
               let up = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(key), keyDown: false)
         else { return false }
@@ -71,7 +74,16 @@ enum AutoPaste {
         return [kAXTextFieldRole, kAXTextAreaRole, kAXComboBoxRole].contains(role)
     }
 
-    private static func isFrontmost(_ app: NSRunningApplication) -> Bool {
+    static func focus(in app: NSRunningApplication) -> AXUIElement? {
+        let target = AXUIElementCreateApplication(app.processIdentifier)
+        AXUIElementSetMessagingTimeout(target, 0.1)
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(target, kAXFocusedUIElementAttribute as CFString, &value) == .success,
+              let value, CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
+        return (value as! AXUIElement)
+    }
+
+    static func isFrontmost(_ app: NSRunningApplication) -> Bool {
         NSWorkspace.shared.frontmostApplication?.processIdentifier == app.processIdentifier
     }
 }

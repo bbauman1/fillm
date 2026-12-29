@@ -31,6 +31,7 @@ let checks: [String: @MainActor (URL) async throws -> Void] = [
     "--style-check": { try await StyleCheck.run(writingTo: $0) },
     "--ink-check": { try InkCheck.run(writingTo: $0) },
     "--shot-check": { try await ShotCheck.run(writingTo: $0) },
+    "--prompt-check": { try await PromptCheck.run(writingTo: $0) },
     "--long-check": { try await LongCheck.run(writingTo: $0) },
     "--parts-check": { try await PartsCheck.run(writingTo: $0) },
     "--speed-check": { try await SpeedCheck.run(writingTo: $0) },

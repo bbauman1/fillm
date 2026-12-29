@@ -438,15 +438,23 @@ final class SettingsPaneView: NSView {
             guard let self else { return }
             stop.show(blocked, model.values.autoPaste && !self.permissions.accessibility, animated: animated)
         }
+        let prompt = FormRow("Recording prompt", detail: model.values.promptStyle.explanation,
+                             choice(PromptStyle.allCases, \.promptStyle) { $0.title })
+        updates.append { _ in
+            prompt.detail.stringValue = model.values.pasteStyle == .files
+                ? "Always Files uses the full timeline. Choose Automatic for editable prompts."
+                : model.values.promptStyle.explanation
+        }
         let gets = FormSection("What your agent gets", [
-            FormRow("Include the video", detail: "With sound. If this is off, only the transcript and pictures are copied. An agent in a terminal is always told where the video is, so it can open it.", toggle(\.includeVideo)),
+            prompt,
+            FormRow("Include the video", detail: "Attach the MP4 with sound. Local references can point to it even when this is off.", toggle(\.includeVideo)),
             FormRow("Full-size pictures", detail: "Uses several times the tokens.", toggle(\.fullSize)),
         ])
         return [stop, gets]
     }
 
     private func privacy() -> [NSView] {
-        let stays = FormRow("Everything stays on your Mac", detail: "Fillm downloads its speech model once, from \(CohereModel.host). If it updates automatically, it asks github.com once a day for a new version, and sends nothing about you. Your screen, voice and transcripts never leave your Mac. An app only gets what you paste or drag into it, or what is pasted for you when you stop. It gets the transcript and pictures, and the video only if you turn that on. An agent in a terminal is told where the video is, and could open it.",
+        let stays = FormRow("Everything stays on your Mac", detail: "Fillm downloads its speech model once, from \(CohereModel.host). If it updates automatically, it asks github.com once a day for a new version, and sends nothing about you. Your screen, voice and transcripts never leave your Mac. An app only gets what you paste or drag into it, or what is pasted for you when you stop. It gets the transcript and pictures, and the video only if you turn that on. Smart prompts in T3 Code and prompts with file paths can also tell an agent where the local video is.",
                             lead: Icon("laptopcomputer", 15, color: Look.red))
         stays.detail.font = .systemFont(ofSize: 12)
         let keep = FormRow("Delete recordings after", choice([1, 7, 30], \.keepDays) { $0 == 1 ? "1 day" : "\($0) days" })
