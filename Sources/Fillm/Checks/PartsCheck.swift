@@ -19,6 +19,22 @@ enum PartsCheck {
         note("a regular voice note follows focus", VoiceNoteSession().pasteTarget(inFront: other) === other)
         checkFieldShortcuts(note)
 
+        let speech = (1...500).map { i in
+            SpeechSegment(start: Double(i * 2), end: Double(i * 2 + 1), text: "Screen change")
+        }
+        let finalMotion = Motion(before: 1000, changes: [1000.2], settled: 1000.5, bounds: .zero)
+        for hasClick in [false, true] {
+            let clicks = hasClick ? [TimelineEvent(time: 1000, kind: .click(.zero))] : []
+            let frames = Keyframes.plan(events: clicks, speech: speech, motions: [finalMotion], duration: 1002)
+            let (chosen, _) = Keyframes.shortlist(frames, budget: 60)
+            let sameImage = Keyframes.Thumbnail(gray: [0], cursor: [])
+            let candidates = chosen.map { Keyframes.Candidate(frame: $0, thumbnail: sameImage) }
+            let expected: LineID = hasClick ? .click(0) : .say(499)
+            let limited = Keyframes.limit(Keyframes.dedupe(candidates), to: 1)
+            note("keep the last \(hasClick ? "click" : "speech frame") through all picture limits",
+                 limited.kept.contains { $0.frame.primary.id == expected })
+        }
+
         // A growing chain of callback wrappers used to overflow the microphone thread's stack.
         let depths = Mutex<[Int]>([])
         let microphone = Microphone { _, time in
