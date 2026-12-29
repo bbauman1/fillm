@@ -46,6 +46,12 @@ enum PromptCheck {
         check("marks and motion have picture references", portable.text.contains("(#") && portable.text.contains("Screen changes: #"))
         check("chat gets editable text and actual pictures without paths", !portable.text.contains(root.path) && portable.attachments.allSatisfy { $0.pathExtension == "jpg" && NSImage(contentsOf: $0) != nil })
         check("T3 gets both references and images", local.attachments == portable.attachments && local.text.contains(r.transcriptURL.path) && local.text.contains(video.path))
+        check("T3 keeps paths to the selected JPEGs if a paste is interrupted",
+              !local.attachments.isEmpty && local.attachments.allSatisfy { local.text.contains($0.path) })
+        check("a T3 composer can reflow the pasted prompt",
+              AutoPaste.containsPrompt("Earlier text\n" + local.text.replacingOccurrences(of: "\n", with: "\n\n"), prompt: local.text))
+        check("a different draft cannot receive the images",
+              !AutoPaste.containsPrompt(portable.text, prompt: local.text) && !AutoPaste.containsPrompt("Other draft", prompt: " "))
         check("terminal gets a single line with paths", terminal.attachments.isEmpty && terminal.text.contains(first.path) && !terminal.text.contains("\n"))
         check("always files overrides prompts", share(r, t3, .files) == nil)
         check("always text overrides attachments", share(r, nil, .text)?.pathsOnly == true)
@@ -62,6 +68,12 @@ enum PromptCheck {
         check("another copy cancels the second paste", !stale && board.string(forType: .string) == "other copy")
         let moved = await portable.attach(to: board, after: board.changeCount, stillFocused: { false }) { _ in true }
         check("a change of focus cancels the second paste", !moved && board.string(forType: .string) == "other copy")
+        let interrupted = await portable.attach(to: board, after: board.changeCount, stillFocused: {
+            board.clearContents()
+            board.setString("new copy during focus check", forType: .string)
+            return true
+        }) { _ in true }
+        check("copying during focus verification wins", !interrupted && board.string(forType: .string) == "new copy during focus check")
         portable.copy(to: board, rich: false)
         check("the first paste is plain text", board.string(forType: .string) == portable.text && board.data(forType: .fileURL) == nil)
         let attached = await portable.attach(to: board, after: board.changeCount, stillFocused: { true }) { count in

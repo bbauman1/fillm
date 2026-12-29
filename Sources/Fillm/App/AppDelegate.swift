@@ -547,14 +547,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         } else if !share.attachments.isEmpty {
             // Most chat composers take either files or text from a paste. Give the
             // first event time to read its text, then attach to that same editor.
+            var destination = field
             let attached = await share.attach(to: board, after: count, stillFocused: {
-                AutoPaste.isFrontmost(target) && (field == nil || field == AutoPaste.focus(in: target))
+                guard AutoPaste.isFrontmost(target) else { return false }
+                guard let field else { return true }
+                destination = AutoPaste.attachmentField(in: target, from: field, prompt: share.text)
+                return destination != nil
             }) { files in
-                let result = await AutoPaste.paste(into: target, onlyIfInFront: true, always: always, changeCount: files, field: field)
+                let result = await AutoPaste.paste(into: target, onlyIfInFront: true, always: always, changeCount: files, field: destination)
                 if case .pasted = result { return true }
                 return false
             }
-            if !attached { return (.promptOnly, false) }
+            if !attached {
+                appLog.notice("recording attachment paste interrupted")
+                return (.promptOnly, false)
+            }
+            appLog.notice("recording attachment paste dispatched")
         }
         return (outcome, share.pathsOnly)
     }
