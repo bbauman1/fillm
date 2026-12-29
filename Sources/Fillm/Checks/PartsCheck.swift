@@ -1,5 +1,6 @@
 import AppKit
 import AVFoundation
+import Synchronization
 
 @MainActor
 enum PartsCheck {
@@ -7,6 +8,21 @@ enum PartsCheck {
         var lines: [String] = []
         func note(_ what: String, _ ok: Bool) { lines.append("\(ok ? "ok  " : "FAIL") \(what)") }
         func near(_ a: Double, _ b: Double, _ slack: Double = 0.35) -> Bool { abs(a - b) <= slack }
+
+        // A growing chain of callback wrappers used to overflow the microphone thread's stack.
+        let depths = Mutex<[Int]>([])
+        let microphone = Microphone { _, time in
+            if time == 0 || time == 1 || time == 10 || time == 100 {
+                depths.withLock { $0.append(Thread.callStackReturnAddresses.count) }
+            }
+        }
+        await Task.detached {
+            for i in 0...1000 {
+                if let sample = Recorder.pretendSilence(CMTime(value: Int64(i), timescale: 10)) { microphone.receive(sample) }
+            }
+        }.value
+        let stack = depths.withLock { $0 }
+        note("the microphone callback stays at the same depth over 1,001 buffers: \(stack)", stack.count == 4 && Set(stack).count == 1)
 
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("fillm-parts-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

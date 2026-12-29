@@ -227,7 +227,7 @@ actor Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
         return b
     }
 
-    private static func pretendSilence(_ time: CMTime) -> CMSampleBuffer? {
+    static func pretendSilence(_ time: CMTime) -> CMSampleBuffer? {
         guard let format = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1), let pcm = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 4800) else { return nil }
         pcm.frameLength = 4800
         var buffer: CMSampleBuffer?, timing = CMSampleTimingInfo(duration: CMTime(value: 1, timescale: 48_000), presentationTimeStamp: time, decodeTimeStamp: .invalid)
