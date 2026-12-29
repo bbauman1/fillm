@@ -64,6 +64,36 @@ enum StyleCheck {
         same("and nothing else", record.forRecording("so yeah i dont like this one"), "so yeah i dont like this one")
         same("unless that's off", style(.natural).forRecording("Um, this one"), "Um, this one")
 
+        let dot = style(.natural) {
+            $0.recordings = true
+            $0.replacements = [.init(heard: "dot env", written: ".env")]
+        }
+        same("a dotfile at the start of a note", dot.apply(to: "dot env should stay private"), ".env should stay private.")
+        same("a dotfile in a recording", dot.forRecording("dot env should stay private"), ".env should stay private")
+        same("a literal dotfile", n.apply(to: ".gitignore needs an update"), ".gitignore needs an update.")
+        same("stray punctuation", n.apply(to: ". , please try again"), "Please try again.")
+        same("perfect tense", WritingStyle.writtenOut("It's been failing since Monday."), "It has been failing since Monday.")
+        same("past perfect with an adverb", WritingStyle.writtenOut("I’d already deployed the fix."), "I had already deployed the fix.")
+        same("would", WritingStyle.writtenOut("I'd like a new build."), "I would like a new build.")
+        same("ambiguous contractions", WritingStyle.writtenOut("They'd read it. She's left."), "They'd read it. She's left.")
+
+        func edit(_ text: String, _ asked: String, _ answer: String) -> String {
+            Rewriter.validatedEdit(answer, for: text, as: asked) ?? "rejected"
+        }
+        same("change case and remove punctuation", edit("Hello World.", "make this lowercase and remove the full stop", "hello world"), "hello world")
+        same("change a question into a statement", edit("Are you ready?", "remove the question mark", "Are you ready"), "Are you ready")
+        let translation = "Please send the updated meeting notes to everyone on the team tomorrow morning."
+        for source in ["请明天早上把更新后的会议记录发给团队的每个人。", "明日の朝、更新した議事録をチームの全員に送ってください。"] {
+            same("translate without spaces in the source", edit(source, "Translate this to English", translation), translation)
+        }
+        same("reject unrelated growth", edit("Hello", "fix the spelling", translation), "rejected")
+        same("keep a real text node", edit("<svg><text>Hello</text></svg>", "shorten", "<svg><text>Hi</text></svg>"), "<svg><text>Hi</text></svg>")
+        same("keep a root tag", edit("<text>Hello</text>", "shorten", "<text>Hi</text>"), "<text>Hi</text>")
+        same("unwrap only the envelope", edit("<text>Hello</text>", "shorten", "<text><text>Hi</text></text>"), "<text>Hi</text>")
+        same("keep sibling tags", edit("<text>A</text><text>B</text>", "change B", "<text>A</text><text>C</text>"), "<text>A</text><text>C</text>")
+        same("keep literal ask tags", edit("<ask>Hello</ask>", "shorten", "<ask>Hi</ask>"), "<ask>Hi</ask>")
+        same("unwrap a plain reply", edit("Hello", "shorten", "<text>Hi</text>"), "Hi")
+
         let kept = try JSONDecoder().decode(WritingStyle.self, from: Data(#"{"formality":0}"#.utf8))
         same("settings from before a switch was added", "\(kept.formality) \(kept.marks.capitals) \(kept.fillers)", "texting false true")
         let round = try JSONDecoder().decode(WritingStyle.self, from: JSONEncoder().encode(named))
@@ -128,6 +158,16 @@ enum StyleCheck {
         await longDraft.receive(phrase("Last sentence."), confirmed: true)
         same("keep each word if rewriting fails", await longDraft.finish(block + " Last sentence.", using: n), block + " Last sentence.")
         same("joining unspaced languages", VoiceNote.join(["  今日", "  ", "は晴れです。", " Next."]), "今日は晴れです。 Next.")
+        let context = String(repeating: "We need more context. ", count: 32)
+        for (before, after) in [("new paragraph", "The cache is broken."), ("new line", "The cache is broken."),
+                                ("new", "paragraph The cache is broken."), ("", "new paragraph The cache is broken.")] {
+            let stream = VoiceDraft(style: p) { text, _ in text }
+            let first = (context + before).trimmingCharacters(in: .whitespaces)
+            await stream.receive(phrase(first), confirmed: true)
+            await stream.receive(phrase(after), confirmed: true)
+            let all = VoiceNote.join([first, after])
+            same("spoken break at a draft boundary (\(before) / \(after))", await stream.finish(all, using: p), p.apply(to: all))
+        }
         let delayed = VoiceDraft(style: n) { _, _ in try? await Task.sleep(for: .seconds(5)); return "too late" }
         await delayed.receive(phrase("keep my words"), confirmed: true)
         same("slow rewrites fall back to cleanup", await delayed.finish("keep my words", using: n), "Keep my words.")
