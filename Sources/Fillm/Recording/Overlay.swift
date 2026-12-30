@@ -139,10 +139,10 @@ final class OverlayController {
         lastButtons = buttons
 
         let t = clock()
-        if recorded, t - lastSampleTime >= 0.1 {
+        if !isPaused, t - lastSampleTime >= 0.1 {
             lastSampleTime = t
             let point = normalize(local)
-            if cursorSamples.last?.1 != point { cursorSamples.append((t, point)) }
+            if recorded, cursorSamples.last?.1 != point { cursorSamples.append((t, point)) }
             onSample()
         }
     }

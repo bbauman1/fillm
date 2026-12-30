@@ -21,27 +21,53 @@ struct Pause: Codable, Equatable, Sendable {
 @MainActor
 final class FrontWatch {
     var clock: () -> TimeInterval = { 0 }
-    var isPaused = false
+    var isPaused = false {
+        didSet {
+            lookup?.cancel()
+            lookup = nil
+            candidate = nil
+        }
+    }
     private(set) var seen: [FrontWindow] = []
     private var timer: Timer?
     private var last: FrontWindow?
     private var candidate: FrontWindow?
     private static let most = 60
 
-    func start() {
+    private var capture: CGRect = .null
+    private var lookup: Task<Void, Never>?
+
+    func start(in rect: CGRect) {
+        capture = rect
         look()
         timer = .onMain(every: 1) { [weak self] in self?.look() }
     }
 
     func stop() {
+        lookup?.cancel()
+        lookup = nil
         timer?.invalidate()
         timer = nil
     }
 
     private func look() {
-        guard !isPaused, seen.count < Self.most, let app = NSWorkspace.shared.frontmostApplication,
+        guard !isPaused, lookup == nil, let app = NSWorkspace.shared.frontmostApplication,
               app.processIdentifier != ProcessInfo.processInfo.processIdentifier, let name = app.localizedName else { return }
-        let now = FrontWindow(time: clock(), app: name, window: Self.title(of: app.processIdentifier))
+        let now = FrontWindow(time: clock(), app: name)
+        guard seen.count < Self.most else { return observe(now) }
+        let pid = app.processIdentifier
+        lookup = Task { [weak self, capture] in
+            let title = await Task.detached(priority: .utility) { Self.title(of: pid, in: capture) }.value
+            guard let self, !Task.isCancelled else { return }
+            lookup = nil
+            guard !isPaused, NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return }
+            observe(FrontWindow(time: now.time, app: name, window: title))
+        }
+    }
+
+    func observe(_ change: FrontWindow) {
+        var now = change
+        if seen.count >= Self.most { now.window = nil }
         if let last, last.app == now.app {
             if last.window == now.window {
                 candidate = nil
@@ -57,10 +83,17 @@ final class FrontWatch {
         seen.append(now)
     }
 
-    static func title(of process: pid_t) -> String? {
+    nonisolated static func title(of process: pid_t, in capture: CGRect = .infinite) -> String? {
         guard let all = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return nil }
-        let front = all.first { ($0[kCGWindowOwnerPID as String] as? pid_t) == process && ($0[kCGWindowLayer as String] as? Int) == 0 }
-        let title = (front?[kCGWindowName as String] as? String)?.swapping(#"\s+"#, with: " ").trimmingCharacters(in: .whitespaces) ?? ""
+        return title(of: process, in: capture, windows: all)
+    }
+
+    nonisolated static func title(of process: pid_t, in capture: CGRect, windows: [[String: Any]]) -> String? {
+        let front = windows.first { ($0[kCGWindowOwnerPID as String] as? pid_t) == process && ($0[kCGWindowLayer as String] as? Int) == 0 }
+        guard let front, let bounds = front[kCGWindowBounds as String] as? [String: Any],
+              let frame = CGRect(dictionaryRepresentation: bounds as CFDictionary),
+              frame.intersects(capture) else { return nil }
+        let title = (front[kCGWindowName as String] as? String)?.swapping(#"\s+"#, with: " ").trimmingCharacters(in: .whitespaces) ?? ""
         return title.isEmpty ? nil : title.count > 80 ? title.prefix(80) + "…" : title
     }
 }

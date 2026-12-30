@@ -30,11 +30,11 @@ struct Transcript: Sendable {
     let size: CGSize
     let fps: Int
     let recordedAt: Date
-    let speech: [SpeechSegment]
+    var speech: [SpeechSegment]
     var events: [TimelineEvent]
     var motions: [Motion] = []
     let cursorSamples: [(TimeInterval, CGPoint)]
-    let transcriptionNote: String?
+    var transcriptionNote: String?
     /// What's unusual about the words, such as another language.
     var speechNote: String?
     var framesLimited = false

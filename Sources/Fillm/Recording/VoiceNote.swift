@@ -65,7 +65,7 @@ final class VoiceNoteSession {
     private let began = Date()
     private let esc = HotKeyCenter.Group()
     private let style = Settings.shared.writingStyle
-    private let selection: Selection?
+    let selection: Selection?
     private(set) var failure: (title: String, detail: String)?
     var laps = Laps()
     var isEdit: Bool { selection != nil }

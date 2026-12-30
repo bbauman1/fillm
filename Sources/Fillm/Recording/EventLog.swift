@@ -86,11 +86,26 @@ struct EventLog: Codable {
         return (transcript, motions)
     }
 
-    func write(to url: URL) {
+    func savePartial(in folder: URL, stem: String) {
+        // Keep incomplete recordings out of Paste Last and the finished recordings menu.
+        write(to: folder.appendingPathComponent("\(stem)-recovery.json"))
+        let lines = restored().transcript.lines(refs: [:]).map(\.text)
+        let text = (["Recording stopped early. The video may be incomplete."] + lines).joined(separator: "\n")
+        try? text.write(to: folder.appendingPathComponent("\(stem)-recovery.txt"), atomically: true, encoding: .utf8)
+    }
+
+    @discardableResult
+    func write(to url: URL) -> Bool {
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         encoder.outputFormatting = .sortedKeys
-        do { try encoder.encode(self).write(to: url) } catch { NSLog("Fillm: could not save events: \(error)") }
+        do {
+            try encoder.encode(self).write(to: url, options: .atomic)
+            return true
+        } catch {
+            NSLog("Fillm: could not save events: \(error)")
+            return false
+        }
     }
 
     static func read(from url: URL) throws -> EventLog {
