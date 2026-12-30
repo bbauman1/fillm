@@ -10,8 +10,10 @@ actor VoiceDraft {
     private var written: [String] = []
     private var pending = ""
     private var preview = ""
-    private var task: Task<String, Never>?
-    private var ready: String?
+    private typealias Job = Task<String?, Never>
+    private var task: Job?
+    private var running: [Int: Job] = [:]
+    private var useCleanup = false
     private var ended = false
 
     init(style: WritingStyle, rewrite: @escaping Rewrite = Rewriter.rewrite) {
@@ -20,13 +22,22 @@ actor VoiceDraft {
     }
 
     func receive(_ lines: [SpeechSegment], confirmed: Bool) {
-        guard !ended, !lines.isEmpty else { return }
+        guard !ended, !useCleanup, !lines.isEmpty else { return }
         // Keep context across short phrases, and split at a sentence boundary when possible.
         let long = pending.utf8.count >= 600 || (pending.utf8.count >= 180 && pending.last.map { ".!?。！？".contains($0) } == true)
         if long, !style.paragraphs || !pending.lowercased().hasSuffix("new") {
+            // Preserve a confirmed rewrite across the next phrase. Bound the queue
+            // if the model falls behind instead of accumulating a day of work.
+            guard preview == pending, let job = task, running.count < 4 else {
+                fallBack()
+                return
+            }
+            let index = sources.count
             sources.append(pending)
-            let answer = preview == pending ? ready : nil
-            written.append(answer ?? style.tidy(pending))
+            written.append("")
+            running[index] = job
+            Task { [weak self] in await self?.store(job.value, at: index) }
+            task = nil
             pending = ""
             clearPreview()
         }
@@ -35,52 +46,66 @@ actor VoiceDraft {
         guard !text.isEmpty, text != preview else { return }
         clearPreview()
         preview = text
-        task = Task { [weak self, style, rewrite] in
-            guard !Task.isCancelled else { return "" }
+        task = Task.detached(priority: .userInitiated) { [style, rewrite] in
+            guard !Task.isCancelled else { return nil }
             let tidy = style.tidy(text)
             guard !Task.isCancelled, !tidy.isEmpty else { return tidy }
-            let answer = await rewrite(tidy, style) ?? tidy
-            if !Task.isCancelled { await self?.remember(answer, for: text) }
-            return answer
+            return await rewrite(tidy, style)
         }
     }
 
-    private func remember(_ answer: String, for source: String) {
-        if preview == source { ready = answer }
+    private func store(_ result: String?, at index: Int) {
+        guard !ended, running.removeValue(forKey: index) != nil else { return }
+        guard let result else { return fallBack() }
+        written[index] = result
     }
 
     private func clearPreview() {
         task?.cancel()
         task = nil
         preview = ""
-        ready = nil
+    }
+
+    private func fallBack() {
+        useCleanup = true
+        clearPreview()
+        for job in running.values { job.cancel() }
+        running.removeAll()
     }
 
     func cancel() {
         ended = true
-        clearPreview()
+        fallBack()
     }
 
     func finish(_ heard: String, using destination: WritingStyle) async -> String {
         ended = true
-        defer { clearPreview() }
+        defer { fallBack() }
         guard !heard.isEmpty else { return "" }
-        let matches = style == destination && VoiceNote.join(sources + [pending]) == heard
-        let last = matches ? pending : heard
-        if !matches || last != preview {
-            clearPreview()
-            let tidy = destination.tidy(last)
-            if !tidy.isEmpty, tidy.utf8.count <= 1500 {
-                task = Task { [rewrite] in await rewrite(tidy, destination) ?? tidy }
-            } else {
-                ready = tidy
-            }
+        guard !useCleanup || style != destination else { return destination.apply(to: heard) }
+        let matches = style == destination && pending == preview && VoiceNote.join(sources + [pending]) == heard
+        if !matches {
+            fallBack()
+            guard heard.utf8.count <= 1500 else { return destination.apply(to: heard) }
+            let tidy = destination.tidy(heard)
+            guard !tidy.isEmpty else { return "" }
+            task = Task { [rewrite] in await rewrite(tidy, destination) }
         }
-        var result = ready
-        if result == nil, let task { result = await within(2) { await task.value } }
-        let tail = result ?? destination.tidy(last)
-        guard matches, !sources.isEmpty else { return destination.format(tail) }
-        let pieces = written + [tail]
+        guard let task else { return destination.apply(to: heard) }
+        let jobs = running, earlier = matches ? written : []
+        // One deadline for every outstanding piece. A timeout or failure uses
+        // consistent cleanup throughout, without mixing polished and raw prose.
+        let result = await within(2) { () -> [String] in
+            var pieces = earlier
+            for (index, job) in jobs {
+                guard let answer = await job.value else { return [] }
+                pieces[index] = answer
+            }
+            guard let tail = await task.value else { return [] }
+            return pieces + [tail]
+        }
+        guard let pieces = result, !pieces.isEmpty else { return destination.apply(to: heard) }
+        if pieces.count == 1 { return destination.format(pieces[0]) }
         guard destination.paragraphs else { return destination.format(VoiceNote.join(pieces)) }
 
         // Per-piece cleanup trims outer whitespace. Restore spoken breaks at either
