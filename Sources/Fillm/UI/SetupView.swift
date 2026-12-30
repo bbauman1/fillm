@@ -347,7 +347,7 @@ final class SetupView: NSView {
             return sheet(nil, "Show your agent what to change", nil, [points([
                 point("record.circle", "Record while you talk", "\(shortcuts.how(.record).capitalizedFirst) to start, and again to stop."),
                 point("pencil.tip.crop.circle", "Draw on the screen", "\(shortcuts.howToDraw.capitalizedFirst) to draw."),
-                point("text.bubble", "It lands in your agent's chat", "As an editable prompt with pictures of what you pointed at."),
+                point("text.bubble", "It lands in your agent's chat", "As a prompt with pictures of what you pointed at."),
                 point("waveform", "Or just say it", "\((shortcuts.howToStartNote ?? "pick Start Voice Note in the menu").capitalizedFirst), talk, and your words are typed for you."),
             ])])
         case .privacy:

@@ -7,7 +7,7 @@ import Carbon
 enum AutoPaste {
     enum Outcome {
         case pasted(appName: String)
-        case promptOnly
+        case unavailable
         case needsPermission
         case copiedOnly
     }
@@ -83,37 +83,6 @@ enum AutoPaste {
         guard AXUIElementCopyAttributeValue(target, kAXFocusedUIElementAttribute as CFString, &value) == .success,
               let value, CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
         return (value as! AXUIElement)
-    }
-
-    // A paste into the timeline in T3 Code can focus its composer. Only follow
-    // that transition if the destination actually contains the pasted prompt.
-    static func attachmentField(in app: NSRunningApplication, from original: AXUIElement, prompt: String) -> AXUIElement? {
-        guard let current = focus(in: app) else { return nil }
-        if current == original { return current }
-        guard app.bundleIdentifier == RecordingShare.t3Bundle else { return nil }
-        func attribute(_ element: AXUIElement, _ key: String) -> CFTypeRef? {
-            var value: CFTypeRef?
-            guard AXUIElementCopyAttributeValue(element, key as CFString, &value) == .success else { return nil }
-            return value
-        }
-        AXUIElementSetMessagingTimeout(original, 0.1)
-        AXUIElementSetMessagingTimeout(current, 0.1)
-        guard attribute(original, kAXRoleAttribute) as? String == "AXWebArea",
-              attribute(current, kAXRoleAttribute) as? String == kAXTextAreaRole,
-              let before = attribute(original, kAXWindowAttribute),
-              let after = attribute(current, kAXWindowAttribute), CFEqual(before, after),
-              let value = attribute(current, kAXValueAttribute) as? String,
-              containsPrompt(value, prompt: prompt) else { return nil }
-        return current
-    }
-
-    static func containsPrompt(_ value: String, prompt: String) -> Bool {
-        // Rich editors can add paragraph breaks or use nonbreaking spaces.
-        func normalized(_ text: String) -> String {
-            text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
-        }
-        let expected = normalized(prompt)
-        return !expected.isEmpty && normalized(value).contains(expected)
     }
 
     static func isFrontmost(_ app: NSRunningApplication) -> Bool {

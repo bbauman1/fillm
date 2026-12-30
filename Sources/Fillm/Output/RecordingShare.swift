@@ -1,4 +1,6 @@
 import AppKit
+import ImageIO
+import UniformTypeIdentifiers
 
 /// A prompt can be pasted as text, with local references, or with actual attachments.
 /// Detailed output and explicit file copies still use the original export.
@@ -7,15 +9,20 @@ struct RecordingShare: Sendable {
     let text: String
     let attachments: [URL]
     let pathsOnly: Bool
+    private let inline: Bool
+    private let promptFile: URL
 
     init?(_ recording: Recording, for bundle: String?, copyAs: PasteStyle, includeVideo: Bool) {
         guard let prompt = recording.prompt, copyAs != .files else { return nil }
         pathsOnly = copyAs.usesText(for: bundle)
         let local = pathsOnly || (bundle == Self.t3Bundle && prompt.style == .smart)
+        inline = bundle == Self.t3Bundle && !includeVideo
+        let name = recording.videoURL.deletingPathExtension().lastPathComponent
+        promptFile = recording.folder.appendingPathComponent("\(name)-\(prompt.style.rawValue)\(local ? "-local" : "").txt")
         // Don't drop any narration or marks if a short prompt can't cover the recording.
         guard !prompt.needsTimeline || local else { return nil }
         let exists = { (url: URL) in FileManager.default.fileExists(atPath: url.path) }
-        guard prompt.images.allSatisfy(exists) else { return nil }
+        guard prompt.images.allSatisfy(exists), !includeVideo || pathsOnly || exists(recording.videoURL) else { return nil }
         var body = prompt.text
         // Keep the actual pictures reachable even if only the text reaches the local agent.
         if local, !prompt.images.isEmpty {
@@ -29,43 +36,103 @@ struct RecordingShare: Sendable {
         }
         // One line for shells that execute embedded newlines.
         text = pathsOnly ? body.components(separatedBy: .newlines).joined(separator: "  ·  ") : body
-        attachments = pathsOnly ? [] : prompt.images + (includeVideo && exists(recording.videoURL) ? [recording.videoURL] : [])
+        attachments = pathsOnly ? [] : prompt.images + (includeVideo ? [recording.videoURL] : [])
     }
 
-    /// Manual paste offers plain text and inline pictures to rich text editors.
-    /// Chats that prefer attachments get them separately during automatic paste.
-    @MainActor
-    func copy(to board: NSPasteboard, rich: Bool) {
-        board.prepareForNewContents(with: .currentHostOnly)
-        board.setString(text, forType: .string)
-        guard rich, !attachments.isEmpty else { return }
-        var html = text.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;")
-            .replacingOccurrences(of: ">", with: "&gt;").replacingOccurrences(of: "\n", with: "<br>")
-        for file in attachments where file.pathExtension == "jpg" {
-            guard let data = try? Data(contentsOf: file) else { continue }
-            html += "<br><img src=\"data:image/jpeg;base64,\(data.base64EncodedString())\">"
-            if attachments.count == 1, let png = NSBitmapImageRep(data: data)?.representation(using: .png, properties: [:]) {
-                board.setData(png, forType: .png)
-            }
+    /// Chromium exposes a group of file URLs without its accompanying text.
+    /// T3 can import one native image alongside text if HTML describes both.
+    @concurrent
+    func prepare() async -> RecordingPayload? {
+        if attachments.isEmpty { return .text(text) }
+        guard RecordingPayload.available(attachments) else { return nil }
+        if inline, let (image, tags) = Self.picture(attachments) {
+            let escaped = text.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;")
+                .replacingOccurrences(of: ">", with: "&gt;").replacingOccurrences(of: "\n", with: "<br>")
+            let html = "<meta charset=\"utf-8\"><div>\(escaped)\(tags)</div>"
+            return .illustrated(text, html, image)
         }
-        board.setString("<meta charset=\"utf-8\"><div>\(html)</div>", forType: .html)
+        // Keep separate originals for other apps, large images and video.
+        do {
+            try text.write(to: promptFile, atomically: true, encoding: .utf8)
+            return .files([promptFile] + attachments)
+        } catch { return nil }
+    }
+
+    /// Keep every selected sheet at its original resolution. Bound the canvas
+    /// before decoding any pixels and fall back to the original files if needed.
+    private static func picture(_ files: [URL]) -> (Data, String)? {
+        var tags = "", size = 0
+        var images: [CGImage] = []
+        for file in files {
+            guard let data = try? Data(contentsOf: file, options: .mappedIfSafe) else { return nil }
+            size += data.count
+            guard size <= 8_000_000, let source = CGImageSourceCreateWithData(data as CFData, nil),
+                  let image = CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCache: false] as CFDictionary),
+                  image.width <= 4096, image.height <= 4096, image.width * image.height <= 10_000_000 else { return nil }
+            // Reuse the compressed JPEGs for HTML instead of duplicating a large PNG.
+            tags += "<br><img src=\"data:image/jpeg;base64,\(data.base64EncodedString())\">"
+            images.append(image)
+        }
+        guard let first = images.first else { return nil }
+        let picture: CGImage
+        if images.count == 1 {
+            picture = first
+        } else {
+            let width = images.reduce(0) { max($0, $1.width) }, height = images.reduce(0) { max($0, $1.height) }
+            let columns = images.count > 3 || height > width ? 2 : 1
+            let w = width * columns, h = height * ((images.count + columns - 1) / columns)
+            guard w <= 4096, h <= 4096, w * h <= 10_000_000,
+                  let space = CGColorSpace(name: CGColorSpace.sRGB),
+                  let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: space, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
+            for (i, image) in images.enumerated() {
+                let x = (i % columns) * width, y = h - (i / columns) * height - image.height
+                ctx.draw(image, in: CGRect(x: x, y: y, width: image.width, height: image.height))
+            }
+            guard let combined = ctx.makeImage() else { return nil }
+            picture = combined
+        }
+        let bytes = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(bytes, UTType.png.identifier as CFString, 1, nil) else { return nil }
+        CGImageDestinationAddImage(destination, picture, nil)
+        guard CGImageDestinationFinalize(destination), bytes.length <= 10_000_000 else { return nil }
+        return (bytes as Data, tags)
+    }
+}
+
+/// All expensive work finishes before the clipboard changes. The caller only
+/// dispatches Paste once, after writing the entire payload successfully.
+enum RecordingPayload: Sendable {
+    case text(String)
+    case illustrated(String, String, Data)
+    case files([URL])
+
+    static func available(_ files: [URL]) -> Bool {
+        !files.isEmpty && files.allSatisfy {
+            // URL resource values can be cached across preparation and paste.
+            guard let info = try? FileManager.default.attributesOfItem(atPath: $0.path),
+                  info[.type] as? FileAttributeType == .typeRegular, let size = info[.size] as? NSNumber else { return false }
+            return size.intValue > 0 && FileManager.default.isReadableFile(atPath: $0.path)
+        }
     }
 
     @MainActor
-    func attach(to board: NSPasteboard, after count: Int, stillFocused: () -> Bool, paste: (Int) async -> Bool) async -> Bool {
-        try? await Task.sleep(for: .milliseconds(220))
-        guard !Task.isCancelled, board.changeCount == count, stillFocused(),
-              board.changeCount == count, copyAttachments(to: board) else { return false }
-        return await paste(board.changeCount)
-    }
-
-    @MainActor
-    func copyAttachments(to board: NSPasteboard) -> Bool {
-        guard !attachments.isEmpty, attachments.allSatisfy({ FileManager.default.fileExists(atPath: $0.path) }) else { return false }
+    func write(to board: NSPasteboard, replacing count: Int? = nil) -> Bool {
+        guard !Task.isCancelled, count == nil || board.changeCount == count else { return false }
+        let item = NSPasteboardItem()
+        switch self {
+        case .files(let files):
+            guard Self.available(files) else { return false }
+            board.prepareForNewContents(with: .currentHostOnly)
+            return board.writeObjects(files.map { $0 as NSURL }) && board.pasteboardItems?.count == files.count
+        case .text(let text):
+            guard item.setString(text, forType: .string) else { return false }
+        case .illustrated(let text, let html, let png):
+            guard item.setString(text, forType: .string), item.setString(html, forType: .html),
+                  item.setData(png, forType: .png) else { return false }
+        }
         board.prepareForNewContents(with: .currentHostOnly)
-        if board.writeObjects(attachments.map { $0 as NSURL }), board.pasteboardItems?.count == attachments.count { return true }
-        copy(to: board, rich: false)
-        return false
+        return board.writeObjects([item])
     }
 }
 
@@ -75,14 +142,24 @@ extension Recording {
         RecordingShare(self, for: bundle, copyAs: Settings.shared.pasteStyle, includeVideo: Settings.shared.includeVideo)
     }
 
-    @MainActor
-    func copy(for bundle: String?) -> Bool {
-        if let share = share(for: bundle) {
-            share.copy(to: Output.pasteboard, rich: true)
-            return share.pathsOnly
+    @concurrent
+    func payload(for bundle: String?, copyAs: PasteStyle, includeVideo: Bool) async -> RecordingPayload? {
+        if let prompt, copyAs != .files {
+            guard !prompt.images.isEmpty, RecordingPayload.available(prompt.images) else { return nil }
+            if let share = RecordingShare(self, for: bundle, copyAs: copyAs, includeVideo: includeVideo) {
+                return await share.prepare()
+            }
         }
-        let asText = Settings.shared.pasteStyle.usesText(for: bundle)
-        Output.copyToClipboard(self, asText: asText, limit: PasteStyle.maxFiles(for: bundle))
-        return asText
+        guard RecordingPayload.available(frameURLs) else { return nil }
+        if copyAs.usesText(for: bundle) { return .text(textWithPaths) }
+        let files = filesToShare(limit: PasteStyle.maxFiles(for: bundle), includeVideo: includeVideo)
+        return files.isEmpty ? nil : .files(files)
+    }
+
+    @MainActor
+    func copy(for bundle: String?, to board: NSPasteboard = Output.pasteboard) async -> Bool {
+        let count = board.changeCount
+        let payload = await payload(for: bundle, copyAs: Settings.shared.pasteStyle, includeVideo: Settings.shared.includeVideo)
+        return payload?.write(to: board, replacing: count) == true
     }
 }
