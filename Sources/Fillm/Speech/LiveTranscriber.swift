@@ -15,13 +15,19 @@ struct SpeechSegment: Sendable {
 /// What turns sound into words. The microphone's thread appends while others prepare and
 /// finish, so each one guards its own state.
 protocol TranscriberBackend: AnyObject, Sendable {
+    var snapshot: [SpeechSegment] { get }
+    func pause()
     func prepare() async throws
     func append(_ buffer: AVAudioPCMBuffer, at time: TimeInterval)
     func finish() async -> [SpeechSegment]
     var note: String? { get }
 }
 
-extension TranscriberBackend { var note: String? { nil } }
+extension TranscriberBackend {
+    var note: String? { nil }
+    var snapshot: [SpeechSegment] { [] }
+    func pause() {}
+}
 
 /// Transcribes the microphone live, on device, while recording, so the
 /// transcript is ready the moment recording stops.
@@ -38,7 +44,7 @@ final class LiveTranscriber: Sendable {
         var skipped = false
         /// Small, as it can be many minutes.
         var keeper = AudioConverterBox(outputFormat: SpeechSound.format)
-        var pending: [SpeechSound] = []
+        var pending: [SpeechSound?] = []
         var failure: String?
         var waited = false
         var backupNote: String?
@@ -71,6 +77,7 @@ final class LiveTranscriber: Sendable {
             // Replay in order; only go live once nothing is left in the queue.
             while let queued = nextQueued() {
                 for sound in queued {
+                    guard let sound else { backend.pause(); continue }
                     if let buffer = sound.buffer { backend.append(buffer, at: sound.time) }
                 }
             }
@@ -114,7 +121,7 @@ final class LiveTranscriber: Sendable {
     }
 
     /// Takes the held audio, or marks the transcriber ready and returns nil if there is none.
-    private func nextQueued() -> [SpeechSound]? {
+    private func nextQueued() -> [SpeechSound?]? {
         state.withLock {
             if $0.abandoned { return nil }
             if $0.pending.isEmpty {
@@ -158,6 +165,18 @@ final class LiveTranscriber: Sendable {
     func giveUp() async {
         if await !waitUntilReady(timeout: 0) { return }
         _ = await within(2) { await self.finish() }
+    }
+
+    var snapshot: [SpeechSegment] { state.withLock { $0.backend }?.snapshot ?? [] }
+
+    func pause() {
+        let backend = state.withLock { s -> (any TranscriberBackend)? in
+            if s.ready { return s.backend }
+            // Keep the boundary in order even if the model is still loading.
+            if !s.abandoned, s.failure == nil { s.pending.append(nil) }
+            return nil
+        }
+        backend?.pause()
     }
 
     /// Called on the microphone's thread, for every bit of sound.

@@ -59,9 +59,11 @@ final class AnalyzerBackend: TranscriberBackend {
         var input: AsyncStream<AnalyzerInput>.Continuation?
         var converter: AudioConverterBox?
         var results: Task<[SpeechSegment], Never>?
+        var confirmed: [SpeechSegment] = []
         var sentFirst = false
     }
 
+    var snapshot: [SpeechSegment] { state.withLock { $0.confirmed } }
     private let locale: Locale
     private let state = Mutex(State())
 
@@ -95,13 +97,11 @@ final class AnalyzerBackend: TranscriberBackend {
             }
         }
 
-        func segments() async throws -> [SpeechSegment] {
-            var out: [SpeechSegment] = []
+        func segments(_ receive: ([SpeechSegment]) -> Void) async throws {
             switch self {
-            case .transcriber(let t): for try await r in t.results where r.isFinal { out += AnalyzerBackend.segments(r.text, r.range) }
-            case .dictation(let t): for try await r in t.results where r.isFinal { out += AnalyzerBackend.segments(r.text, r.range) }
+            case .transcriber(let t): for try await r in t.results where r.isFinal { receive(AnalyzerBackend.segments(r.text, r.range)) }
+            case .dictation(let t): for try await r in t.results where r.isFinal { receive(AnalyzerBackend.segments(r.text, r.range)) }
             }
-            return out
         }
     }
 
@@ -112,11 +112,13 @@ final class AnalyzerBackend: TranscriberBackend {
         }
         let analyzer = SpeechAnalyzer(modules: [transcriber])
         let (stream, input) = AsyncStream<AnalyzerInput>.makeStream()
-        let results = Task {
-            do { return try await module.segments() } catch {
+        let results = Task { [weak self] in
+            do {
+                try await module.segments { lines in self?.state.withLock { $0.confirmed += lines } }
+            } catch {
                 NSLog("Fillm: transcriber results error: \(error)")
-                return []
             }
+            return self?.snapshot ?? []
         }
         state.withLock {
             $0.converter = AudioConverterBox(outputFormat: format)

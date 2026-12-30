@@ -28,7 +28,7 @@ enum AutoPaste {
 
     /// Call after the files are on the clipboard. With `onlyIfInFront`, it doesn't pull you back
     /// from another app, for when it took a while.
-    static func paste(into target: NSRunningApplication?, onlyIfInFront: Bool = false, always: Bool = false, changeCount: Int? = nil, field: AXUIElement? = nil) async -> Outcome {
+    static func paste(into target: NSRunningApplication?, onlyIfInFront: Bool = false, always: Bool = false, changeCount: Int? = nil, field: AXUIElement? = nil, selection: Selection? = nil) async -> Outcome {
         guard always || Settings.shared.autoPaste else { return .copiedOnly }
         // Checked every time, as it can be turned off while the app runs.
         guard Permissions.canPaste else {
@@ -45,17 +45,18 @@ enum AutoPaste {
             target.activate()
             try? await Task.sleep(for: .milliseconds(150))
         }
-        guard await press(kVK_ANSI_V, in: target, changeCount: changeCount, field: field) else { return .copiedOnly }
+        guard await press(kVK_ANSI_V, in: target, changeCount: changeCount, field: field, selection: selection) else { return .copiedOnly }
         return .pasted(appName: target.localizedName ?? "the app")
     }
 
-    static func press(_ key: Int, in target: NSRunningApplication, changeCount: Int? = nil, field: AXUIElement? = nil) async -> Bool {
+    static func press(_ key: Int, in target: NSRunningApplication, changeCount: Int? = nil, field: AXUIElement? = nil, selection: Selection? = nil) async -> Bool {
         // The stop shortcut's own ⌥⇧ would turn ⌘V into another shortcut.
         for _ in 0..<20 where !NSEvent.modifierFlags.isDisjoint(with: [.command, .option, .shift, .control]) {
             try? await Task.sleep(for: .milliseconds(50))
         }
         // Never paste into a different app than the one that was in front.
-        guard !Task.isCancelled, field == nil || field == focus(in: target),
+        guard !Task.isCancelled, selection?.stillSelected(in: target) != false,
+              field == nil || field == focus(in: target),
               changeCount == nil || Output.pasteboard.changeCount == changeCount,
               isFrontmost(target), NSEvent.modifierFlags.isDisjoint(with: [.command, .option, .shift, .control]),
               let down = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(key), keyDown: true),

@@ -21,11 +21,6 @@ struct SpeechCutter {
     var quiet: Int { levels.isEmpty ? 0 : levels.reversed().prefix { [pauseLevel] in $0 < pauseLevel }.count }
     var sound: (voice: Float, floor: Float) { (loud, levels.sorted()[levels.count / 20]) }
 
-    mutating func cut(_ frames: Int, _ sound: (voice: Float, floor: Float)) {
-        (voice, floor) = sound
-        levels.removeFirst(min(frames, levels.count))
-    }
-
     var restIsSpoken: Bool {
         guard levels.count >= 2, loud > -50 else { return false }
         // A bit of noise after the last word would become a word.

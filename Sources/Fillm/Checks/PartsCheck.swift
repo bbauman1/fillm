@@ -17,6 +17,17 @@ enum PartsCheck {
         note("a voice edit skips pasting after switching apps", other != nil && edit.pasteTarget(inFront: other) == nil)
         note("a voice edit skips pasting with no target", edit.pasteTarget(inFront: nil) == nil)
         note("a regular voice note follows focus", VoiceNoteSession().pasteTarget(inFront: other) === other)
+        let chosen = Selection(text: "hello", app: original, field: AXUIElementCreateApplication(original.processIdentifier),
+                               range: NSRange(location: 12, length: 5))
+        var changed = chosen
+        changed.range = NSRange(location: 20, length: 5)
+        note("a voice edit rejects the same word elsewhere", chosen.matches(chosen) && !chosen.matches(changed))
+        changed = Selection(text: "world", app: original, field: chosen.field, range: chosen.range)
+        note("a voice edit rechecks the words and requires a verifiable field",
+             !chosen.matches(changed) && !Selection(text: chosen.text, app: original).matches(chosen))
+        changed = chosen
+        changed.field = AXUIElementCreateSystemWide()
+        note("a voice edit rejects a different field in the same app", !chosen.matches(changed))
         checkFieldShortcuts(note)
 
         let speech = (1...500).map { i in
@@ -54,18 +65,25 @@ enum PartsCheck {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
         let recorder = Recorder(), video = folder.appendingPathComponent("paused.mp4")
+        note("fresh volume statistics for the recording folder", (Recorder.freeSpace(at: video) ?? 0) > 0)
+        let splits = Mutex(0)
         try await recorder.pretend(to: video, preset: .balanced, sound: true)
         try await Task.sleep(for: .milliseconds(1200))
-        recorder.setPaused(true)
+        recorder.setPaused(true) { splits.withLock { $0 += 1 } }
         let frozen = recorder.elapsed
         try await Task.sleep(for: .milliseconds(1500))
         note(String(format: "the clock stands still while it's paused: %.2f s, then %.2f s", frozen, recorder.elapsed), near(frozen, 1.2) && recorder.elapsed == frozen && recorder.isPaused)
         recorder.setPaused(false)
         try await Task.sleep(for: .milliseconds(800))
         let before = recorder.elapsed
-        recorder.setPaused(true)
+        recorder.setPaused(true) { splits.withLock { $0 += 1 } }
         try await Task.sleep(for: .milliseconds(600))
         let output = await recorder.stop()
+        note("each pause separates speech on the sample queue", splits.withLock { $0 } == 2)
+        let quiet = Array(repeating: Float(0.01), count: 1600)
+        let silence = Array(repeating: Float.zero, count: 3200)
+        note("early speech guesses keep quiet syllables", CohereBackend.silent(silence[...]) &&
+             !CohereBackend.silent((silence + quiet)[100...]))
         note(String(format: "it goes on from there: %.2f s before it was stopped while paused again", before), near(before, 2.0))
         note(String(format: "the recording is as long as what was recorded: %.2f s", output?.duration ?? -1), output.map { near($0.duration, 2.0) } ?? false)
         let asset = AVURLAsset(url: video), length = (try? await asset.load(.duration).seconds) ?? -1
@@ -76,6 +94,21 @@ enum PartsCheck {
         let whole = overlay.normalize(CGPoint(x: screen.frame.width / 2, y: screen.frame.height / 4))
         note("positions are shares of the screen", near(whole.x, 0.5, 0.001) && near(whole.y, 0.75, 0.001))
         let area = CGRect(x: 200, y: 100, width: 400, height: 300)
+        let window: [String: Any] = [kCGWindowOwnerPID as String: pid_t(42), kCGWindowLayer as String: 0,
+                                    kCGWindowName as String: "Private", kCGWindowBounds as String: area.dictionaryRepresentation]
+        note("offscreen titles stay private", FrontWatch.title(of: 42, in: area, windows: [window]) == "Private"
+             && FrontWatch.title(of: 42, in: area.offsetBy(dx: 1000, dy: 0), windows: [window]) == nil)
+        let watch = FrontWatch()
+        for i in 0..<72 { watch.observe(FrontWindow(time: Double(i), app: "App \(i)", window: "Title")) }
+        note("application switches continue after the title limit", watch.seen.count == 72 && watch.seen.last?.window == nil)
+        var ink = [TimelineEvent(time: 1, kind: .mark(number: 1, bounds: area, end: 2))]
+        ink += (3...100).map { TimelineEvent(time: Double($0), kind: .click(.zero)) }
+        ink.append(TimelineEvent(time: 101, kind: .clearInk))
+        MotionDetector.prune(&ink, at: 101, inkFade: 0)
+        let mask = MotionDetector.Mask(screen: screen.frame.size, events: ink, cursorSamples: [], inkFade: 0)
+        note("old ink is masked at clear even after 98 clicks", mask.areas(from: 100.9, to: 101.1).rects.count == 1)
+        MotionDetector.prune(&ink, at: 104, inkFade: 0)
+        note("cleared marks leave the live mask", ink.isEmpty)
         overlay.record(only: area)
         let inside = overlay.normalize(CGPoint(x: 300, y: 325))
         note("and of the area, if only that is recorded", near(inside.x, 0.25, 0.001) && near(inside.y, 0.25, 0.001))
@@ -104,6 +137,12 @@ enum PartsCheck {
         EventLog(transcript, motions: [], inkFade: 3).write(to: log)
         let again = try EventLog.read(from: log).restored().transcript
         note("they're kept with the recording", again.fronts == transcript.fronts && again.pauses == transcript.pauses && again.part == transcript.part)
+        EventLog(transcript, motions: [], inkFade: 3).savePartial(in: folder, stem: "paused")
+        let recovered = try EventLog.read(from: folder.appendingPathComponent("paused-recovery.json"))
+        let partial = try String(contentsOf: folder.appendingPathComponent("paused-recovery.txt"), encoding: .utf8)
+        note("partial recordings keep the movie, timestamps, speech and events",
+             FileManager.default.fileExists(atPath: video.path) && recovered.clicks.count == 1 && recovered.pauses?.count == 1
+                 && partial.contains("SAY: This button is too small.") && partial.contains("CLICK") && partial.contains("PAUSED"))
         transcript.fronts = []
         transcript.pauses = []
         transcript.part = nil

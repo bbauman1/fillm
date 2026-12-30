@@ -302,8 +302,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             appLog.notice("the bar or the recorder asked to stop")
             self?.stopRecording()
         }
-        s.onFatalError = { [weak self] error in
-            guard let self, self.session != nil else { return }
+        s.onFatalError = { [weak self, weak s] error in
+            guard let self, let s, self.session === s else { return }
             // Stopping it from the menu bar of macOS is not a failure.
             if (error as? SCStreamError)?.code != .userStopped { self.stopError = error }
             if self.startingSince != nil { self.endsAtOnce = true } else { self.stopRecording() }
@@ -374,6 +374,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             guideIsDone(recording != nil, copied: recording != nil && outcome.copied)
             guard let recording else {
                 s.bar.close()
+                if let folder = s.recoveryFolder {
+                    let alert = NSAlert()
+                    alert.messageText = "The recording stopped early"
+                    alert.informativeText = (stopError?.localizedDescription ?? "The video couldn’t be finalized.") +
+                        "\n\nFillm kept the recording folder and any recoverable files. The video may be incomplete. Nothing was pasted."
+                    alert.addButton(withTitle: "Show in Finder")
+                    alert.addButton(withTitle: "Close")
+                    NSApp.activate(ignoringOtherApps: true)
+                    if ask(alert) == .alertFirstButtonReturn { NSWorkspace.shared.open(folder) }
+                    return
+                }
                 showError("Nothing was recorded", stopError ?? RecorderError.writer("The video could not be saved. Check that your disk isn't full, then try again."))
                 return
             }
@@ -493,7 +504,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             var outcome = AutoPaste.Outcome.copiedOnly
             if let note {
                 note.copy()
-                outcome = await AutoPaste.paste(into: target, onlyIfInFront: v.waited || v.isEdit, always: v.isEdit)
+                outcome = await AutoPaste.paste(into: target, onlyIfInFront: v.waited || v.isEdit, always: v.isEdit,
+                                                changeCount: Output.pasteboard.changeCount, selection: v.selection)
                 v.laps.lap("paste")
             }
             appLog.notice("voice note done: \(v.laps.text, privacy: .public)")

@@ -18,7 +18,7 @@ https://github.com/user-attachments/assets/ffea1619-fdee-4048-9ae7-0ce57fd792a0
 - **Rough shapes become neat ones** when you let go: rectangles, circles and ovals, arrows and straight lines. An arrow's head can be a separate stroke, if you draw it right after the line. Anything else stays as you drew it. You can turn this off in Settings › Recording.
 - **Hold ⌃⇧ and drag** from corner to corner to draw a rectangle, like taking a screenshot of an area. While drawing stays on, just hold ⇧.
 - **Hold right ⌘** while you talk for a voice note. Or double-tap it to start, and tap it once to stop. It records only the microphone, never the screen, so it works without Screen Recording. Your words are pasted as plain text, without timestamps or files, and stay on the clipboard. They are written the way you chose in Settings › Writing; the pill can copy them as you said them (⌘O). **Esc** throws the note away. While you talk, the bar is only the time, the sound of your voice and a stop button. The text is kept with your recordings; the sound isn't.
-- **⌥⇧E** changes text you've selected: select it, press ⌥⇧E, say what to change (“make this shorter”, “translate to German”), and press it again. The new text is pasted over the selection. If another app is in front when you stop or when the edit is ready, Fillm only copies the result. The pill can copy the text as it was (⌘O). It's done by Apple Intelligence on your Mac, so it needs a Mac that has it, and the Accessibility permission to read the selection. Up to 400 words at a time. If the change strays too far, nothing is pasted.
+- **⌥⇧E** changes text you've selected: select it, press ⌥⇧E, say what to change (“make this shorter”, “translate to German”), and press it again. The new text is pasted over the selection. Fillm only copies the result if you switch apps, move the selection or the app can’t confirm what’s still selected. The pill can copy the text as it was (⌘O). It's done by Apple Intelligence on your Mac, so it needs a Mac that has it, and the Accessibility permission to read the selection. Up to 400 words at a time. If the change strays too far, nothing is pasted.
 - **⌥⇧L** pastes your last recording, screenshot or voice note again, into the app in front.
 - All of these can be changed in Settings › Shortcuts, also to one modifier by itself: right ⌘, ⌥, ⇧ or ⌃, or fn. Pressed along with another key, like in ⌘C, it does nothing. Keys by themselves need the Accessibility permission; without it, ⌥⇧V starts and stops voice notes.
 - **Updates** are downloaded in the background and installed when Fillm quits. To get one right away, pick **Restart to Update** in the menu.
@@ -40,7 +40,7 @@ Terminals get the prompt and picture paths on one line, with the same extra path
 
 ### The full recording
 
-The timestamped transcript combines speech, marks, clicks, pauses and screen changes. It names active windows and links each moment to a numbered picture. Compact sheets are at most 1536 × 1024 pixels. They show close-ups of marks and clicks, and strips of what happened before, during and after a screen change.
+The timestamped transcript combines speech, marks, clicks, pauses and screen changes. It tracks app switches throughout the recording. For the first 60 entries it also includes window titles when the window overlaps the area you recorded. Compact sheets are at most 1536 × 1024 pixels. They show close-ups of marks and clicks, and strips of what happened before, during and after a screen change.
 
 With **Full-Size Pictures** on, each chosen moment is a full-screen still or strip. Fillm picks up to 60 moments, keeping marks and the final frame even above that limit. More than 19 become one storyboard PDF. That takes about 4 to 5 times the tokens.
 
@@ -48,9 +48,11 @@ With **Include the video** on, there is also `feedback-<time>.mp4`: H.264 + mono
 
 The folder also has a `feedback-<time>-events.json` with the raw marks, clicks, cursor path, speech and motions, so the files above can be made again from the video. It is not copied.
 
-Fillm looks for changes on screen as you record. On long recordings it samples moments across the timeline before making pictures. The video and transcript still cover the whole recording. If disk space falls below 512 MB, Fillm tries to stop early and save what it has.
+Fillm looks for changes on screen as you record. On long recordings it samples moments across the timeline before making pictures. The video and transcript still cover the whole recording. Fillm checks free space every 15 seconds of incoming media and tries to stop early below 512 MB.
 
-Recordings live in `~/Library/Caches/Fillm` and are deleted 7 days after the files are saved (you can change that). The menu lists recent ones to copy, open or save again. Use **Save…** there or on the pill to keep one; it always saves the video, transcript and frames. Voice notes are in the same list, marked "Voice note", and are only text. Screenshots are there too, each as one PNG.
+Every minute during capture, Fillm saves confirmed speech, marks, clicks and app changes in a local recovery file. It removes this file after saving the final event log. If the video fails to finish, Fillm keeps the folder, tries to save a readable timeline and offers to show the files in Finder. A partial video may be unplayable. Fillm skips pasting that recording.
+
+Recordings live in `~/Library/Caches/Fillm` and are deleted 7 days after the files are saved (you can change that). The menu lists recent ones to copy, open or save again. Fillm reuses the last set of pictures when the files and your prompt and picture settings are unchanged. Use **Save…** there or on the pill to keep one; it always saves the video, transcript and frames. Voice notes are in the same list, marked "Voice note", and are only text. Screenshots are there too, each as one PNG.
 
 ## Settings (menu bar icon, then Settings…)
 
@@ -64,7 +66,7 @@ Recordings live in `~/Library/Caches/Fillm` and are deleted 7 days after the fil
 
 ## Privacy
 
-With rewriting on, Fillm starts polishing voice notes during pauses and checks the draft against the final transcript. It waits up to two seconds for the last rewrite, then uses the usual cleanup for any unfinished text. Transcription can take longer. If you switch writing styles during a long note, Fillm can use the new style’s cleanup for the whole note.
+With rewriting on, Fillm starts polishing voice notes during pauses and checks the draft against the final transcript. After transcription, it waits up to two seconds for all remaining rewrites. If any part fails or takes too long, it uses the usual cleanup for the whole note. Transcription can take longer. If you switch writing styles during a long note, Fillm can use the new style’s cleanup for the whole note.
 
 Everything is recorded, transcribed, tidied and packed on your Mac. Rewriting uses Apple Intelligence on the Mac, never a server. Fillm downloads its speech model once. Your screen, voice and transcripts never leave your Mac. There are no uploads, account or analytics.
 

@@ -51,6 +51,7 @@ actor Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
     private nonisolated let progress = Mutex(Progress())
 
     private var source: (filter: SCContentFilter, width: Double, height: Double, area: CGRect?)?
+    private(set) var captureBounds: CGRect = .null
     private var stream: SCStream?
     private var writer: AVAssetWriter?
     private var videoInput: AVAssetWriterInput?
@@ -99,7 +100,7 @@ actor Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
 
     nonisolated var isPaused: Bool { progress.withLock { $0.pausedAt != nil } }
 
-    nonisolated func setPaused(_ paused: Bool) {
+    nonisolated func setPaused(_ paused: Bool, splitAudio: (@Sendable () -> Void)? = nil) {
         let now = CMClockGetTime(CMClockGetHostTimeClock())
         progress.withLock {
             guard $0.start != nil else { return }
@@ -111,6 +112,48 @@ actor Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
                 $0.resumedAt = now
             }
         }
+        if paused {
+            if let splitAudio { queue.async(execute: splitAudio) }
+        } else {
+            queue.async { [weak self] in self?.assumeIsolated { $0.refresh(at: now) } }
+        }
+    }
+
+    // An unchanged screen may never deliver another stream frame. Request a fresh
+    // one after resuming, using the same exclusions and crop as the stream.
+    private func refresh(at resume: CMTime) {
+        guard let source, shouldRefresh(at: resume) else { return }
+        let config = SCStreamConfiguration()
+        config.width = Int(size.width)
+        config.height = Int(size.height)
+        config.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
+        config.colorSpaceName = CGColorSpace.sRGB
+        config.showsCursor = true
+        if let area = source.area { config.sourceRect = area }
+        SCScreenshotManager.captureSampleBuffer(contentFilter: source.filter, configuration: config) { [weak self] sample, _ in
+            guard let sample else { return }
+            // Only the recorder's queue consumes this immutable snapshot.
+            nonisolated(unsafe) let frame = sample
+            self?.queue.async { [weak self] in
+                self?.assumeIsolated { recorder in
+                    guard recorder.shouldRefresh(at: resume), let video = recorder.videoInput else { return }
+                    let time = resume - recorder.progress.withLock { $0.skipped }
+                    var timing = CMSampleTimingInfo(duration: .invalid, presentationTimeStamp: time, decodeTimeStamp: .invalid)
+                    var copy: CMSampleBuffer?
+                    if CMSampleBufferCreateCopyWithNewTiming(allocator: nil, sampleBuffer: frame, sampleTimingEntryCount: 1,
+                                                            sampleTimingArray: &timing, sampleBufferOut: &copy) == noErr, let copy {
+                        recorder.appendVideo(copy, to: video)
+                    }
+                }
+            }
+        }
+    }
+
+    private func shouldRefresh(at resume: CMTime) -> Bool {
+        let state = progress.withLock { $0 }
+        guard !finished, !reportedFailure, writer?.status == .writing, state.pausedAt == nil,
+              state.resumedAt == resume, let lastVideoBuffer else { return false }
+        return lastVideoBuffer.presentationTimeStamp < resume - state.skipped
     }
 
     /// Finds the display with this ID to record, or else the first one. `overlay` is the window with
@@ -124,6 +167,8 @@ actor Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
         // SCDisplay width/height are in points, which is "1x". Retina pixels are
         // wasted on an agent, so we never go above 1x and cap the long edge.
         let part = area.map { $0.intersection(CGRect(x: 0, y: 0, width: display.width, height: display.height)) }.flatMap { $0.width >= 16 && $0.height >= 16 ? $0 : nil }
+        let bounds = CGDisplayBounds(display.displayID)
+        captureBounds = part?.offsetBy(dx: bounds.minX, dy: bounds.minY) ?? bounds
         source = (CaptureFilter.make(display: display, content: content, overlay: overlay), Double(part?.width ?? CGFloat(display.width)), Double(part?.height ?? CGFloat(display.height)), part)
     }
 
@@ -267,6 +312,14 @@ actor Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
         return buffer
     }
 
+    /// URL resource values can stay cached indefinitely on the sample queue.
+    static func freeSpace(at file: URL) -> Int64? {
+        let volume = try? FileManager.default.attributesOfFileSystem(forPath: file.deletingLastPathComponent().path)
+        return (volume?[.systemFreeSize] as? NSNumber)?.int64Value
+    }
+
+    var dimensions: (CGSize, Int) { (size, fps) }
+
     func stop() async -> Output? {
         if let stream {
             // It may be gone already, and must never hold up the result.
@@ -280,7 +333,7 @@ actor Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
         finished = true // appending after this would crash
         // It has failed if the disk is full.
         guard let writer, writer.status == .writing, let videoInput, let start = startTime, let url else {
-            writer?.cancelWriting()
+            if writer?.status == .writing { writer?.cancelWriting() }
             return nil
         }
         let state = progress.withLock { $0 }
@@ -346,7 +399,7 @@ actor Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
         // Leave room to finalize the movie and save the transcript and pictures.
         if pts.seconds - lastSpaceCheck >= 15, let url {
             lastSpaceCheck = pts.seconds
-            if let free = try? url.resourceValues(forKeys: [.volumeAvailableCapacityKey]).volumeAvailableCapacity, free < 512 * 1024 * 1024 {
+            if let free = Self.freeSpace(at: url), free < 512 * 1024 * 1024 {
                 reportedFailure = true
                 onError?(RecorderError.writer("Less than 512 MB of disk space is left."))
                 return
@@ -367,11 +420,7 @@ actor Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
                 startTime = pts
                 progress.withLock { $0.start = pts }
             }
-            if videoInput.isReadyForMoreMediaData, videoInput.append(sampleBuffer), let startTime {
-                lastVideoBuffer = sampleBuffer
-                let mask = overlay.withLock { $0 } ?? MotionDetector.Mask(screen: size, events: [], cursorSamples: [], inkFade: 0)
-                motion.append(sampleBuffer, at: (pts - startTime).seconds, mask: mask)
-            }
+            appendVideo(sampleBuffer, to: videoInput)
 
         case .microphone:
             guard let audioInput, let start = startTime else { return }
@@ -389,6 +438,13 @@ actor Recorder: NSObject, SCStreamOutput, SCStreamDelegate {
         default:
             break
         }
+    }
+
+    private func appendVideo(_ frame: CMSampleBuffer, to input: AVAssetWriterInput) {
+        guard let startTime, input.isReadyForMoreMediaData, input.append(frame) else { return }
+        lastVideoBuffer = frame
+        let mask = overlay.withLock { $0 } ?? MotionDetector.Mask(screen: size, events: [], cursorSamples: [], inkFade: 0)
+        motion.append(frame, at: (frame.presentationTimeStamp - startTime).seconds, mask: mask)
     }
 
     nonisolated func stream(_ stream: SCStream, didStopWithError error: any Error) {

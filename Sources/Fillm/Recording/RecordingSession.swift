@@ -25,6 +25,12 @@ final class RecordingSession {
     private var escIsOurs = false
     private var events: [TimelineEvent] = []
     private var folder: URL?
+    private(set) var recoveryFolder: URL?
+    private var checkpointTimer: Timer?
+    private var checkpoint: Task<Void, Never>?
+    private var dimensions: (CGSize, Int) = (.zero, 0)
+    private var liveEvents: [TimelineEvent] = []
+    private var lastPrune = -Double.infinity
     private var stem = "feedback"
     /// What was said. Set once the recording has stopped.
     private(set) var spokenWords = ""
@@ -72,14 +78,21 @@ final class RecordingSession {
         overlay.onSample = { [weak self] in
             guard let self else { return }
             let size = self.area?.size ?? self.screen.frame.size
-            recorder.updateOverlay(MotionDetector.Mask(screen: size, events: Array(self.events.suffix(64)),
+            let now = recorder.elapsed
+            if now - self.lastPrune >= 1 {
+                self.lastPrune = now
+                MotionDetector.prune(&self.liveEvents, at: now, inkFade: self.overlay.view.fadeAfter)
+            }
+            recorder.updateOverlay(MotionDetector.Mask(screen: size, events: self.liveEvents,
                                                        cursorSamples: Array(self.overlay.cursorSamples.suffix(24)), inkFade: self.overlay.view.fadeAfter))
         }
         overlay.onEvent = { [weak self] e in
             self?.events.append(e)
+            self?.liveEvents.append(e)
             if case .mark = e.kind { self?.onStroke?() }
         }
         overlay.onMarkDropped = { [weak self] number in
+            self?.liveEvents.removeAll { if case .mark(number, _, _) = $0.kind { return true } else { return false } }
             self?.events.removeAll { if case .mark(number, _, _) = $0.kind { return true } else { return false } }
         }
         overlay.onDrawModeChange = { [weak self] on, stays in
@@ -126,7 +139,11 @@ final class RecordingSession {
                 try await recorder.start(to: url, preset: Settings.shared.quality, microphone: sound)
             }
             if let voice = Self.voice { SpeechCheck.play(voice, into: transcriber, clock: { [recorder] in recorder.elapsed }) }
-            if Self.pretend == nil { front.start() }
+            dimensions = await recorder.dimensions
+            if Self.pretend == nil, !abandoned {
+                front.start(in: await recorder.captureBounds)
+                checkpointTimer = .onMain(every: 60) { [weak self] in self?.saveProgress() }
+            }
         } catch {
             if !abandoned { closeAll() }
             removeFolder()
@@ -140,8 +157,31 @@ final class RecordingSession {
         closeAll()
     }
 
+    private func partial(at time: TimeInterval) -> Transcript {
+        var t = Transcript(duration: time, size: dimensions.0, fps: dimensions.1, recordedAt: Date(),
+                           speech: [], events: events, cursorSamples: [], transcriptionNote: nil, speechNote: nil)
+        (t.fronts, t.pauses, t.part) = (front.seen, pauses, part)
+        return t
+    }
+
+    private func saveProgress() {
+        guard let folder, !isPaused, checkpoint == nil, recorder.elapsed > 0 else { return }
+        let progress = partial(at: recorder.elapsed), fade = overlay.view.fadeAfter
+        checkpoint = Task.detached(priority: .utility) { [weak self, stem, transcriber] in
+            var t = progress
+            t.speech = transcriber.snapshot
+            EventLog(t, motions: [], inkFade: fade).write(to: folder.appendingPathComponent("\(stem)-recovery.json"))
+            await self?.checkpointFinished()
+        }
+    }
+
+    private func checkpointFinished() { checkpoint = nil }
+
     func discard() async {
+        checkpointTimer?.invalidate()
+        front.stop()
         _ = await recorder.stop()
+        await checkpoint?.value
         removeFolder()
     }
 
@@ -155,7 +195,7 @@ final class RecordingSession {
         } else {
             pausedSince = Date()
         }
-        recorder.setPaused(isPaused)
+        recorder.setPaused(isPaused) { [transcriber] in transcriber.pause() }
         overlay.setPaused(isPaused)
         front.isPaused = isPaused
         bar.model.paused = isPaused
@@ -183,6 +223,7 @@ final class RecordingSession {
             pauses.append(Pause(time: recorder.elapsed, length: Date().timeIntervalSince(since)))
             pausedSince = nil
         }
+        checkpointTimer?.invalidate()
         front.stop()
         bar.finish()
         // A mark's frame is taken 0.2s after the stroke ends, so make sure that got recorded.
@@ -194,7 +235,9 @@ final class RecordingSession {
         }
         overlay.close()
         laps = Laps()
+        let elapsed = recorder.elapsed
         let output = await recorder.stop()
+        await checkpoint?.value
         laps.lap("video")
         AudioSilencer.shared.end()
         // Look for motion while the transcript is being finished.
@@ -218,8 +261,17 @@ final class RecordingSession {
         }
         spokenWords = speech.map(\.text).joined(separator: " ")
         if microphone { transcriptionProblem = note }
-        guard let output, let folder else {
-            removeFolder()
+        guard let folder else { return nil }
+        guard let output else {
+            recoveryFolder = folder
+            var t = partial(at: elapsed)
+            t.speech = speech
+            t.transcriptionNote = note
+            await Task.detached(priority: .userInitiated) { [t, stem, transcriber] in
+                var recovered = t
+                if recovered.speech.isEmpty { recovered.speech = transcriber.snapshot }
+                EventLog(recovered, motions: [], inkFade: inkFade).savePartial(in: folder, stem: stem)
+            }.value
             return nil
         }
 
@@ -237,7 +289,9 @@ final class RecordingSession {
         let motions = await motionTask.value
         laps.lap("motion")
         let log = Task.detached(priority: .userInitiated) { [transcript, stem] in
-            EventLog(transcript, motions: motions, inkFade: inkFade).write(to: folder.appendingPathComponent("\(stem)-events.json"))
+            if EventLog(transcript, motions: motions, inkFade: inkFade).write(to: folder.appendingPathComponent("\(stem)-events.json")) {
+                try? FileManager.default.removeItem(at: folder.appendingPathComponent("\(stem)-recovery.json"))
+            }
         }
         let made = await Output.make(transcript, motions: motions, video: output.url, folder: folder, stem: stem)
         await log.value

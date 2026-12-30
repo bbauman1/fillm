@@ -7,20 +7,41 @@ struct Selection {
     let text: String
     let app: NSRunningApplication
 
+    var field: AXUIElement?
+    var range: NSRange?
+
     static func read(in app: NSRunningApplication?) async -> Selection? {
         guard Permissions.canPaste, let app, !app.isTerminated else { return nil }
-        if let text = told(by: app) { return Selection(text: text, app: app) }
+        if let field = AutoPaste.focus(in: app), let selection = selected(in: field, app: app) { return selection }
         guard let text = await copied(from: app) else { return nil }
+        // A simulated copy can retrieve text, but cannot prove what's selected later.
         return Selection(text: text, app: app)
     }
 
-    private static func told(by app: NSRunningApplication) -> String? {
-        let element = AXUIElementCreateApplication(app.processIdentifier)
-        AXUIElementSetMessagingTimeout(element, 0.5)
-        var focused: CFTypeRef?, text: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(element, kAXFocusedUIElementAttribute as CFString, &focused) == .success, let focused,
-              AXUIElementCopyAttributeValue(focused as! AXUIElement, kAXSelectedTextAttribute as CFString, &text) == .success else { return nil }
-        return clean(text as? String)
+    private static func selected(in field: AXUIElement, app: NSRunningApplication) -> Selection? {
+        AXUIElementSetMessagingTimeout(field, 0.3)
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(field, kAXSelectedTextAttribute as CFString, &value) == .success,
+              let text = clean(value as? String) else { return nil }
+        var result = Selection(text: text, app: app, field: field)
+        var cfRange = CFRange()
+        if AXUIElementCopyAttributeValue(field, kAXSelectedTextRangeAttribute as CFString, &value) == .success,
+           let value, CFGetTypeID(value) == AXValueGetTypeID(),
+           AXValueGetValue(value as! AXValue, .cfRange, &cfRange) {
+            result.range = NSRange(location: cfRange.location, length: cfRange.length)
+        }
+        return result
+    }
+
+    func matches(_ current: Selection) -> Bool {
+        field != nil && field == current.field && app.processIdentifier == current.app.processIdentifier
+            && text == current.text && range == current.range
+    }
+
+    func stillSelected(in target: NSRunningApplication) -> Bool {
+        guard let field, field == AutoPaste.focus(in: target),
+              let current = Self.selected(in: field, app: target) else { return false }
+        return matches(current)
     }
 
     private static func copied(from app: NSRunningApplication) async -> String? {

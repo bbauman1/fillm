@@ -265,6 +265,21 @@ enum MotionDetector {
     }
 
     /// Where our own overlay changes the picture at a given time.
+    /// Keep a grace period around erasure, even for ink drawn many clicks ago.
+    static func prune(_ events: inout [TimelineEvent], at now: TimeInterval, inkFade: TimeInterval) {
+        let cutoff = now - 2
+        let cleared = events.last { event in
+            if case .clearInk = event.kind { return event.time < cutoff }
+            return false
+        }?.time ?? -.infinity
+        events.removeAll { event in
+            if case let .mark(_, _, end) = event.kind {
+                return end < cleared || (inkFade > 0 && end + inkFade < cutoff)
+            }
+            return event.time < cutoff
+        }
+    }
+
     struct Mask {
         let screen: CGSize
         let events: [TimelineEvent]
@@ -277,7 +292,7 @@ enum MotionDetector {
             // The overlay can be a frame behind or ahead of the samples.
             var circles = samples(from: a - 0.15, to: b + 0.1)
             var rects: [CGRect] = []
-            let clears = events.compactMap { e -> TimeInterval? in if case .clearInk = e.kind { return e.time } else { return nil } }
+            let clears = events.compactMap { e -> TimeInterval? in if case .clearInk = e.kind, e.time >= a - 0.3, e.time <= b + 0.2 { return e.time } else { return nil } }
             for e in events {
                 switch e.kind {
                 case let .click(p, _):

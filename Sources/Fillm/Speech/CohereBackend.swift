@@ -28,7 +28,6 @@ final class CohereBackend: TranscriberBackend {
     private struct Early {
         let count: Int
         let limit: Float
-        let sound: (voice: Float, floor: Float)
         let task: Task<Result, Never>
     }
 
@@ -54,6 +53,10 @@ final class CohereBackend: TranscriberBackend {
     private let draft: VoiceDraft?
 
     init(draft: VoiceDraft? = nil) { self.draft = draft }
+
+    var snapshot: [SpeechSegment] { state.withLock { $0.results }.flatMap(\.lines) }
+
+    func pause() { state.withLock { cutRest(&$0) } }
 
     private static let guessing = Mutex(true)
 
@@ -129,19 +132,31 @@ final class CohereBackend: TranscriberBackend {
             await draft?.receive(result.lines, confirmed: false)
             return result
         }
-        s.early = Early(count: s.seen, limit: s.cutter.pauseLevel, sound: s.cutter.sound, task: task)
+        // A superseded guess still owns the model until it returns.
+        s.last = Task { _ = await task.value }
+        s.early = Early(count: s.seen, limit: s.cutter.pauseLevel, task: task)
+    }
+
+    // A soft syllable can fall well below the relative pause threshold. Only
+    // reuse the speculative transcript if the missing tail is below the speech floor.
+    static func silent(_ tail: ArraySlice<Float>) -> Bool {
+        for start in stride(from: tail.startIndex, to: tail.endIndex, by: SpeechCutter.frame) {
+            let frame = tail[start..<min(start + SpeechCutter.frame, tail.endIndex)]
+            if frame.reduce(Float.zero, { $0 + $1 * $1 }) > 0.00001 * Float(frame.count) { return false }
+        }
+        return true
     }
 
     /// The first `count` samples are a piece.
     private func take(_ count: Int, spoken: Bool, from s: inout State) {
         guard let began = s.start else { return }
         let before = s.last
-        if let early = s.early, early.count <= count {
+        if let early = s.early, early.count <= count, Self.silent(s.samples[early.count..<count]) {
             s.last = Task.detached(priority: .userInitiated) { [weak self] in
                 await before?.value
                 await self?.commit(early.task.value)
             }
-        } else if spoken {
+        } else if spoken || s.early != nil {
             let piece = Piece(start: began, samples: Array(s.samples[..<count]))
             s.busy += 1
             s.last = Task.detached(priority: .userInitiated) { [weak self] in
@@ -164,10 +179,6 @@ final class CohereBackend: TranscriberBackend {
     }
 
     private func cutRest(_ s: inout State) {
-        if let early = s.early {
-            take(early.count, spoken: true, from: &s)
-            s.cutter.cut(early.count / SpeechCutter.frame, early.sound)
-        }
         take(s.samples.count, spoken: s.cutter.restIsSpoken, from: &s)
         s.samples = []
         s.seen = 0
