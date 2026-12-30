@@ -82,9 +82,15 @@ enum ShortcutCheck {
         defer { Shortcuts.shared = was; Permissions.pretended = pretended; was.pause(false) }
         was.pause(true)
         Permissions.pretended?.accessibility = true
-        let s = Shortcuts(defaults: own)
+        let finder = Shortcut(keyCode: kVK_Space, modifiers: UInt32(cmdKey | optionKey))
+        var reads = 0
+        let s = Shortcuts(defaults: own) {
+            reads += 1
+            return [finder]
+        }
         Shortcuts.shared = s
         s.start(Dictionary(uniqueKeysWithValues: Shortcuts.Action.allCases.map { ($0, { _ in }) }))
+        note("one system shortcut lookup per registration", reads == 1)
         note("the defaults: \(Shortcuts.Action.allCases.compactMap { s.label($0) })", Shortcuts.Action.allCases.map { s.label($0) } == ["⌥⇧R", "⌥⇧A", "⌥⇧4", "⌥⇧P", "right ⌘", "⌥⇧E", "⌥⇧L", "⌥⇧D", "⌥⇧C"])
         /// Types something into the field, and says what it's set to and what was wrong.
         func type(_ action: Shortcuts.Action, _ events: [(NSEvent.EventType, Int, NSEvent.ModifierFlags, UInt)]) -> (String?, String?) {
@@ -118,8 +124,8 @@ enum ShortcutCheck {
         Permissions.pretended?.accessibility = true
         s.refresh()
         note("and with it, right ⌘ again", s.blocked.isEmpty && s.label(.voiceNote) == "right ⌘")
-        s.change(.draw, to: Shortcut(keyCode: kVK_Space, modifiers: UInt32(cmdKey | optionKey)))
-        note("⌥⌘Space, which Finder has unless that's turned off, is marked as taken", s.taken.contains(.draw))
+        s.change(.draw, to: finder)
+        note("a shortcut reserved by Finder is marked as taken", s.taken.contains(.draw))
         s.restore()
         note("restoring brings back the defaults, and saves nothing", s.isInitial && own.string(forKey: "shortcuts") == nil)
     }

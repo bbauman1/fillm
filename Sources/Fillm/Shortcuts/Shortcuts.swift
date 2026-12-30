@@ -3,7 +3,7 @@ import Carbon
 import Observation
 
 /// A key with modifiers, or one modifier key by itself.
-struct Shortcut: Codable, Equatable, Sendable {
+struct Shortcut: Codable, Hashable, Sendable {
     var keyCode: Int
     /// Carbon's. Nothing for a modifier by itself.
     var modifiers: UInt32 = 0
@@ -123,7 +123,10 @@ final class Shortcuts {
     private let defaults: UserDefaults
     private static let key = "shortcuts"
 
-    init(defaults: UserDefaults = .standard) {
+    private let reserved: @MainActor () -> Set<Shortcut>
+
+    init(defaults: UserDefaults = .standard, reserved: @escaping @MainActor () -> Set<Shortcut> = Shortcuts.systemShortcuts) {
+        self.reserved = reserved
         self.defaults = defaults
         // Only what was changed is saved. Null means cleared.
         let saved = defaults.string(forKey: Self.key).flatMap { try? JSONDecoder().decode([String: Shortcut?].self, from: Data($0.utf8)) } ?? [:]
@@ -184,6 +187,7 @@ final class Shortcuts {
         var lone: [Int: (LoneKey.Action) -> Void] = [:], taken = Set<Action>(), blocked = Set<Action>()
         defer { LoneKeyMonitor.shared.watch(lone) }
         if paused { return }
+        let system = reserved()
         for action in Action.allCases {
             guard let handler = handlers[action], let wanted = set[action] else { continue }
             if wanted.isLone {
@@ -196,7 +200,7 @@ final class Shortcuts {
             guard let s = wanted.isLone ? fallback(action) : wanted else { continue }
             let id = HotKeyCenter.shared.register(keyCode: s.keyCode, modifiers: s.modifiers) { handler(.press) }
             hotKeys[action] = id
-            if !HotKeyCenter.shared.isRegistered(id) || Self.isUsedByMacOS(s) { taken.insert(action) }
+            if !HotKeyCenter.shared.isRegistered(id) || system.contains(s) { taken.insert(action) }
         }
         self.taken = taken
         self.blocked = blocked
@@ -228,13 +232,16 @@ final class Shortcuts {
     }
 
     /// Spotlight, screenshots and so on. Registering still works then, but the shortcut never arrives.
-    private static func isUsedByMacOS(_ s: Shortcut) -> Bool {
+    private static func systemShortcuts() -> Set<Shortcut> {
         var list: Unmanaged<CFArray>?
-        guard CopySymbolicHotKeys(&list) == noErr, let all = list?.takeRetainedValue() as? [[String: Any]] else { return false }
-        return all.contains {
-            $0[kHISymbolicHotKeyEnabled as String] as? Bool == true && $0[kHISymbolicHotKeyCode as String] as? Int == s.keyCode
-                && ($0[kHISymbolicHotKeyModifiers as String] as? Int).map { UInt32($0) & UInt32(cmdKey | optionKey | controlKey | shiftKey) } == s.modifiers
-        }
+        guard CopySymbolicHotKeys(&list) == noErr, let all = list?.takeRetainedValue() as? [[String: Any]] else { return [] }
+        let mask = UInt32(cmdKey | optionKey | controlKey | shiftKey)
+        return Set(all.compactMap { item in
+            guard item[kHISymbolicHotKeyEnabled as String] as? Bool == true,
+                  let code = item[kHISymbolicHotKeyCode as String] as? Int,
+                  let modifiers = item[kHISymbolicHotKeyModifiers as String] as? Int else { return nil }
+            return Shortcut(keyCode: code, modifiers: UInt32(truncatingIfNeeded: modifiers) & mask)
+        })
     }
 
     // MARK: In sentences
