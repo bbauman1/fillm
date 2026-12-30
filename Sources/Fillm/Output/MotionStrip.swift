@@ -15,9 +15,9 @@ enum MotionStrip {
             crop(image, to: region(tiles[i].motion.bounds))
         }
         var out: [Int: CGImage] = [:]
-        for (index, _) in motions {
+        for (index, motion) in motions {
             let own = tiles.indices.filter { tiles[$0].index == index }.compactMap { i in crops[i].map { (tiles[i].time, $0) } }
-            if let strip = compose(own) { out[index] = strip }
+            if own.count == motion.tileTimes.count, let strip = compose(own) { out[index] = strip }
         }
         return out
     }

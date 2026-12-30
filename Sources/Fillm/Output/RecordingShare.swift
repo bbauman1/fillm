@@ -13,7 +13,7 @@ struct RecordingShare: Sendable {
     private let promptFile: URL
 
     init?(_ recording: Recording, for bundle: String?, copyAs: PasteStyle, includeVideo: Bool) {
-        guard let prompt = recording.prompt, copyAs != .files else { return nil }
+        guard recording.picturesReady, let prompt = recording.prompt, copyAs != .files else { return nil }
         pathsOnly = copyAs.usesText(for: bundle)
         let local = pathsOnly || (bundle == Self.t3Bundle && prompt.style == .smart)
         inline = bundle == Self.t3Bundle && !includeVideo
@@ -144,6 +144,7 @@ extension Recording {
 
     @concurrent
     func payload(for bundle: String?, copyAs: PasteStyle, includeVideo: Bool) async -> RecordingPayload? {
+        guard picturesReady else { return nil }
         if let prompt, copyAs != .files {
             guard !prompt.images.isEmpty, RecordingPayload.available(prompt.images) else { return nil }
             if let share = RecordingShare(self, for: bundle, copyAs: copyAs, includeVideo: includeVideo) {

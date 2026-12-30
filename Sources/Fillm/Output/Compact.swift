@@ -23,6 +23,7 @@ enum Compact {
 
     struct Result {
         var images: [Data] = []
+        var complete = true
         var frames: [Keyframes.Frame] = []
         /// What to look at for a transcript line, like "#3".
         var refs: [LineID: String] = [:]
@@ -92,6 +93,7 @@ enum Compact {
         let pictures = await Keyframes.images(at: wanted.map(\.tile.time), in: video) { i, image in
             crop(image, to: wanted[i].tile.region, scale: wanted[i].tile.scale)
         }
+        result.complete = !moments.isEmpty && pictures.count == wanted.count
         var items: [Item] = []
         for (i, m) in moments.enumerated() {
             let own = wanted.indices.filter { wanted[$0].moment == i }.compactMap { j in pictures[j].map { (wanted[j].tile, $0) } }
@@ -116,6 +118,8 @@ enum Compact {
                 result.sheetOf += Array(repeating: i, count: sheet.count)
             }
         }
+        result.complete = result.complete && items.count == moments.count && result.sheetOf.count == items.count
+            && result.sheetOf.allSatisfy { result.images.indices.contains($0) }
         return result
     }
 
@@ -286,7 +290,9 @@ enum Compact {
 
     /// Writes a PDF with an image on each page.
     static func writePDF(_ images: [Data], to url: URL) -> Bool {
-        guard let pdf = CGContext(url as CFURL, mediaBox: nil, nil) else { return false }
+        let temporary = url.appendingPathExtension(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: temporary) }
+        guard let pdf = CGContext(temporary as CFURL, mediaBox: nil, nil) else { return false }
         for data in images {
             // Made from the JPEG itself, so it's stored as it is.
             guard let provider = CGDataProvider(data: data as CFData),
@@ -297,7 +303,7 @@ enum Compact {
             pdf.endPage()
         }
         pdf.closePDF()
-        return true
+        return Output.publishPDF(temporary, pages: images.count, to: url)
     }
 
     private static func jpeg(_ image: CGImage, _ quality: Double) -> Data? {

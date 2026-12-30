@@ -58,7 +58,9 @@ enum Storyboard {
         }
         guard intro.count == introCount else { return nil }
 
-        guard let pdf = CGContext(url as CFURL, mediaBox: nil, nil) else { return nil }
+        let temporary = url.appendingPathExtension(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: temporary) }
+        guard let pdf = CGContext(temporary as CFURL, mediaBox: nil, nil) else { return nil }
         func page(_ height: CGFloat, _ body: () -> Void) {
             var box = CGRect(x: 0, y: 0, width: width, height: height)
             pdf.beginPage(mediaBox: &box)
@@ -90,8 +92,9 @@ enum Storyboard {
             }
         }
         pdf.closePDF()
-        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
-        return (framePages, introCount + captions.reduce(0) { $0 + max(1, $1.count) })
+        let count = introCount + captions.reduce(0) { $0 + max(1, $1.count) }
+        guard Output.publishPDF(temporary, pages: count, to: url) else { return nil }
+        return (framePages, count)
     }
 
     // MARK: Text

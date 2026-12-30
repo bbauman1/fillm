@@ -24,6 +24,7 @@ enum Keyframes {
 
     struct Result {
         var frames: [(frame: Frame, jpeg: Data)] = []
+        var complete = true
         /// True if there are too many for separate images. The images then have no label band.
         var asPages = false
         /// Lines whose own frame was dropped, with the index of the closest earlier frame.
@@ -332,6 +333,7 @@ enum Keyframes {
             jpegs[i] = asPages ? jpeg(strip) : draw(frames[i].label, above: strip).flatMap(jpeg)
         }
         result.frames = frames.enumerated().compactMap { i, frame in jpegs[i].map { (frame, $0) } }
+        result.complete = !frames.isEmpty && result.frames.count == frames.count
         result.limited = !dropped.isEmpty
         for m in dropped.flatMap(\.moments) {
             result.nearest[m.id] = result.frames.indices
