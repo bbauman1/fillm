@@ -34,7 +34,8 @@ struct Selection {
     }
 
     func matches(_ current: Selection) -> Bool {
-        field != nil && field == current.field && app.processIdentifier == current.app.processIdentifier
+        guard let range, range.location != NSNotFound, range.location >= 0, range.length > 0 else { return false }
+        return field != nil && field == current.field && app.processIdentifier == current.app.processIdentifier
             && text == current.text && range == current.range
     }
 

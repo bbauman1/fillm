@@ -284,11 +284,11 @@ struct WritingStyle: Codable, Hashable, Sendable {
     }
 
     static func capitalI(_ text: String) -> String {
-        text.swapping(#"(?<![\p{L}\p{N}'’.-])i(?![\p{L}\p{N}-]|\.[a-z]\.)"#, with: "I", caseless: false)
+        text.swapping(#"(?<![\p{L}\p{M}\p{N}_'’./\\-])i(?![\p{L}\p{M}\p{N}_/\\-]|\.[\p{L}\p{N}_])"#, with: "I", caseless: false)
     }
 
     static func smallI(_ text: String) -> String {
-        text.swapping(#"(?<![\p{L}\p{N}'’.-])I(?=['’](?:m|ll|ve|d)\b|[\s,.!?;:]|$)"#, with: "i", caseless: false)
+        text.swapping(#"(?<![\p{L}\p{M}\p{N}_'’./\\-])I(?!\.[\p{L}\p{N}_])(?=['’](?:m|ll|ve|d)\b|[\s,.!?;:]|$)"#, with: "i", caseless: false)
     }
 
     static func sentenceCase(_ text: String) -> String {
@@ -296,6 +296,7 @@ struct WritingStyle: Codable, Hashable, Sendable {
             let at = match.range(at: 2).location
             let before = all.substring(with: NSRange(location: max(0, at - 5), length: min(5, at))).lowercased()
             let word = all.substring(with: match.range(at: 2))
+            if word == "i" { return nil } // Pronoun case was handled before sentence case.
             guard word == word.lowercased(), !["e.g. ", "i.e. ", "vs. "].contains(where: before.hasSuffix) else { return nil }
             return all.substring(with: match.range(at: 1)) + word.prefix(1).uppercased() + word.dropFirst()
         }

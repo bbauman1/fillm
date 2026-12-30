@@ -19,6 +19,11 @@ enum PartsCheck {
         note("a regular voice note follows focus", VoiceNoteSession().pasteTarget(inFront: other) === other)
         let chosen = Selection(text: "hello", app: original, field: AXUIElementCreateApplication(original.processIdentifier),
                                range: NSRange(location: 12, length: 5))
+        var unknown = chosen
+        unknown.range = nil
+        note("missing selection ranges cannot authorize replacement", !unknown.matches(unknown) && !chosen.matches(unknown))
+        unknown.range = NSRange(location: 12, length: 0)
+        note("a caret cannot authorize replacement", !unknown.matches(unknown))
         var changed = chosen
         changed.range = NSRange(location: 20, length: 5)
         note("a voice edit rejects the same word elsewhere", chosen.matches(chosen) && !chosen.matches(changed))
