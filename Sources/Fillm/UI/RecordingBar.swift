@@ -234,9 +234,10 @@ final class FloatingBar {
         case .pasted(let app):
             showPasted(app)
             if let share, !share.attachments.isEmpty { model.detail = "Prompt and attachments" }
-        case .promptOnly:
-            model.title = "Pasted the prompt"
-            model.detail = "Copy attachments with ⌘I"
+        case .unavailable:
+            model.title = "Nothing pasted"
+            model.detail = "Copy again with ⌘C"
+            model.warning = true
         case .needsPermission, .copiedOnly:
             model.title = "Copied. Paste with ⌘V"
             model.detail = asText ? "Text with file paths" : String(format: "%d:%02d", d / 60, d % 60) + (n == 0 ? "" : ", \(n) picture\(n == 1 ? "" : "s")")
@@ -251,18 +252,13 @@ final class FloatingBar {
 
         let command = UInt32(cmdKey), model = model
         var actions: [BarModel.Action] = [
-            .init(symbol: "doc.on.doc", title: share == nil ? "Copy Again" : "Copy Prompt", keys: "⌘C", keyCode: kVK_ANSI_C, modifiers: command) {
-                if let share {
-                    share.copy(to: Output.pasteboard, rich: false)
-                    model.title = "Copied the prompt"
-                } else {
-                    Output.copyToClipboard(recording, asText: false)
-                    model.title = "Copied the files"
+            .init(symbol: "doc.on.doc", title: "Copy Again", keys: "⌘C", keyCode: kVK_ANSI_C, modifiers: command) {
+                Task { @MainActor in
+                    model.title = await recording.copy(for: bundle) ? "Copied" : "Couldn’t copy recording"
                 }
             },
             .init(symbol: "text.alignleft", title: "Copy as Text", keys: "⌘T", keyCode: kVK_ANSI_T, modifiers: command) {
-                Output.copyToClipboard(recording, asText: true)
-                model.title = "Copied as text"
+                model.title = RecordingPayload.text(recording.textWithPaths).write(to: Output.pasteboard) ? "Copied as text" : "Couldn’t copy text"
             },
             .init(symbol: "square.and.arrow.down", title: "Save…", keys: "⌘S", keyCode: kVK_ANSI_S, modifiers: command) { [weak self] in
                 self?.dismiss()
@@ -275,7 +271,7 @@ final class FloatingBar {
         ]
         if let share, !share.attachments.isEmpty {
             actions.insert(.init(symbol: "photo.on.rectangle", title: "Copy Attachments", keys: "⌘I", keyCode: kVK_ANSI_I, modifiers: command) {
-                model.title = share.copyAttachments(to: Output.pasteboard) ? "Copied attachments" : "Attachments unavailable"
+                model.title = RecordingPayload.files(share.attachments).write(to: Output.pasteboard) ? "Copied attachments" : "Attachments unavailable"
             }, at: 1)
         }
         if case .needsPermission = outcome { actions.insert(turnOnPasting, at: 0) }
@@ -310,7 +306,7 @@ final class FloatingBar {
             }, at: 0)
             switch outcome {
             case .pasted(let app): showPasted(app)
-            case .needsPermission, .copiedOnly, .promptOnly:
+            case .needsPermission, .copiedOnly, .unavailable:
                 model.title = "Copied. Paste with ⌘V"
                 let words = note.text.split(whereSeparator: \.isWhitespace).count
                 model.detail = "\(words) word\(words == 1 ? "" : "s")"
@@ -339,7 +335,7 @@ final class FloatingBar {
     func show(_ shot: Screenshot, outcome: AutoPaste.Outcome, asText: Bool) {
         switch outcome {
         case .pasted(let app): showPasted(app)
-        case .needsPermission, .copiedOnly, .promptOnly:
+        case .needsPermission, .copiedOnly, .unavailable:
             model.title = "Copied. Paste with ⌘V"
             model.detail = asText ? "As a file path, for a terminal" : "Your screenshot"
         }

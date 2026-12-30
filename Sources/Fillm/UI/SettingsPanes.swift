@@ -442,7 +442,7 @@ final class SettingsPaneView: NSView {
                              choice(PromptStyle.allCases, \.promptStyle) { $0.title })
         updates.append { _ in
             prompt.detail.stringValue = model.values.pasteStyle == .files
-                ? "Always Files uses the full timeline. Choose Automatic for editable prompts."
+                ? "Always Files uses the full timeline. Choose Automatic for Smart or Concise prompts."
                 : model.values.promptStyle.explanation
         }
         let gets = FormSection("What your agent gets", [

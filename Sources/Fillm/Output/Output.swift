@@ -22,15 +22,16 @@ struct Recording: Sendable {
         case inFolder
     }
 
-    private var videoName: String? { Settings.shared.includeVideo ? videoURL.lastPathComponent : nil }
-
     /// The files to copy or drag, at most `limit` if that's possible. The transcript that
     /// goes with the PDF is its own file, as the other one may still be on the clipboard.
-    func filesToShare(limit: Int = PasteStyle.fewestFiles) -> [URL] {
-        let video = Settings.shared.includeVideo ? [videoURL] : []
+    func filesToShare(limit: Int = PasteStyle.fewestFiles, includeVideo: Bool = Settings.shared.includeVideo) -> [URL] {
+        let video = includeVideo ? [videoURL] : []
         let pdf = video.count + 1 + frameURLs.count > limit ? pdfURL : nil
         let transcript = pdf == nil ? transcriptURL : transcriptURL.deletingPathExtension().appendingPathExtension("pdf.md")
-        try? makeTranscript(videoName, pdf == nil ? .attached : .pdf).write(to: transcript, atomically: true, encoding: .utf8)
+        do {
+            try makeTranscript(video.first?.lastPathComponent, pdf == nil ? .attached : .pdf)
+                .write(to: transcript, atomically: true, encoding: .utf8)
+        } catch { return [] }
         return video + [transcript] + (pdf.map { [$0] } ?? frameURLs)
     }
 
@@ -69,24 +70,6 @@ enum Output {
                   let created = dates.creationDate, max(created, dates.contentModificationDate ?? created) < cutoff else { continue }
             try? fm.removeItem(at: item)
         }
-    }
-
-    /// Copies either all the files or, if one is missing, the transcript. Never leaves
-    /// the clipboard empty or with only some of the files. Not for Universal Clipboard, which
-    /// would offer it to your other devices.
-    @MainActor
-    static func copyToClipboard(_ recording: Recording, asText: Bool, limit: Int = PasteStyle.fewestFiles, to pb: NSPasteboard = pasteboard) {
-        if !asText {
-            let urls = recording.filesToShare(limit: limit)
-            if urls.allSatisfy({ FileManager.default.fileExists(atPath: $0.path) }) {
-                pb.prepareForNewContents(with: .currentHostOnly)
-                if pb.writeObjects(urls.map { $0 as NSURL }), pb.pasteboardItems?.count == urls.count { return }
-            }
-            NSLog("Fillm: could not copy the files, copying text instead")
-        }
-        let text = asText ? recording.textWithPaths : recording.makeTranscript(nil, .attached)
-        pb.prepareForNewContents(with: .currentHostOnly)
-        pb.setString(text, forType: .string)
     }
 
     /// Makes the files to share in the style that's set.

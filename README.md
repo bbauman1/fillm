@@ -1,6 +1,6 @@
 # Fillm
 
-Show your coding agent what's wrong instead of typing it out. Fillm is a tiny macOS menu bar app: press a shortcut, talk, point and draw on the screen, and press it again. Fillm turns your words into an editable prompt and picks pictures of the moments you pointed out.
+Show your coding agent what's wrong instead of typing it out. Fillm is a tiny macOS menu bar app: press a shortcut, talk, point and draw on the screen, and press it again. Fillm turns your words into a prompt and picks pictures of the moments you pointed out.
 
 Everything happens on your Mac. Nothing is uploaded, and there's no account.
 
@@ -10,7 +10,7 @@ https://github.com/user-attachments/assets/ffea1619-fdee-4048-9ae7-0ce57fd792a0
 
 ## Using it
 
-- **⌥⇧R** starts and stops a screen recording. When you stop, Fillm copies your feedback and can paste it into the app you were using. Hover over the result pill to keep it open. Use **⌘C** to copy the prompt, **⌘I** for its attachments, **⌘T** for the full transcript with local paths, **⌘S** to save, **⌘R** to show in Finder or **Esc** to close. Drag the pill to share the full set of files.
+- **⌥⇧R** starts and stops a screen recording. When you stop, Fillm copies your feedback and can paste it into the app you were using. Hover over the result pill to keep it open. Use **⌘C** to copy everything again, **⌘I** for its attachments, **⌘T** for the full transcript with local paths, **⌘S** to save, **⌘R** to show in Finder or **Esc** to close. Drag the pill to share the full set of files.
 - **⌥⇧A** records one window or an area instead of the whole screen. Drag an area, click a window, or click the desktop for the whole screen after all; Esc cancels. What's outside is dimmed while you record and isn't in the video, and positions in the transcript are of that part. The area stays where it is if the window moves.
 - **⌥⇧4** takes a screenshot to draw on. Drag an area or click a window, like for a recording. Then drag to draw (rough shapes become neat ones here too) and click, or just start typing, to add a note; a note can be dragged, and clicking it changes it. **↩** or the green button copies the picture and pastes it into the app you were in, **⌘C** only copies it, **⌘Z** takes the last thing back, and **Esc** cancels. A terminal gets the path of the file instead of the picture. It needs Screen Recording, and works without a microphone.
 - **⌥⇧P**, or the pause button in the bar, pauses and resumes. Nothing is recorded meanwhile and the timer stands still. The transcript says where the pause was and how long it took.
@@ -32,9 +32,11 @@ Choose **Settings › Sharing › Recording prompt**.
 - **Concise** gives you just your words and up to two pictures, prioritizing marks.
 - **Detailed** shares the timestamped Markdown transcript and all the selected pictures. If there are too many files for the app, the pictures go into a PDF. **Always Files** also uses this export.
 
-Smart and Concise clean up speech locally. Auto-paste puts editable text into the chat first, then pastes the attachments. It never presses Send. Switching apps or copying something else between pastes cancels the second paste. For manual paste, **⌘V** includes pictures in editors that accept inline images. If you only get text, hover over the pill, press **⌘I**, then paste again.
+Smart and Concise clean up speech locally. Fillm prepares the entire recording before it pastes once. If a required picture is missing, it skips the paste. It never presses Send. Hover over the pill and press **⌘C** to copy everything again or **⌘I** for just the attachments.
 
-With **Automatic** selected, Smart prompts in T3 Code also include local paths to the selected pictures, full timeline and video. When pasting into the timeline moves focus to the composer, Fillm checks that the same window contains your prompt before attaching pictures. Terminals get the prompt and picture paths on one line, with the same extra paths in Smart mode. Other chats get no local paths. **Always Text with File Paths** uses the terminal format in any app. Local paths work only while the files are available on that Mac. If a prompt would leave out speech or a Smart prompt cannot fit all the marks, Fillm points to the full timeline locally or shares the Detailed export in other chats.
+With **Automatic** selected, T3 Code gets editable text and one image showing all the selected pictures together. Smart prompts there also link to the original JPEGs, full timeline and video on your Mac. Other chats get a prompt text file and the original pictures together. Fillm also uses this file format for video attachments and images too large to combine.
+
+Terminals get the prompt and picture paths on one line, with the same extra paths in Smart mode. Other chats get no local paths. **Always Text with File Paths** uses the terminal format in any app. Local paths work only while the files are available on that Mac. If a prompt would leave out speech or a Smart prompt cannot fit all the marks, Fillm points to the full timeline locally or shares the Detailed export in other chats.
 
 ### The full recording
 

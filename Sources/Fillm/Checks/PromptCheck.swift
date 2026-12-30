@@ -48,38 +48,31 @@ enum PromptCheck {
         check("T3 gets both references and images", local.attachments == portable.attachments && local.text.contains(r.transcriptURL.path) && local.text.contains(video.path))
         check("T3 keeps paths to the selected JPEGs if a paste is interrupted",
               !local.attachments.isEmpty && local.attachments.allSatisfy { local.text.contains($0.path) })
-        check("a T3 composer can reflow the pasted prompt",
-              AutoPaste.containsPrompt("Earlier text\n" + local.text.replacingOccurrences(of: "\n", with: "\n\n"), prompt: local.text))
-        check("a different draft cannot receive the images",
-              !AutoPaste.containsPrompt(portable.text, prompt: local.text) && !AutoPaste.containsPrompt("Other draft", prompt: " "))
         check("terminal gets a single line with paths", terminal.attachments.isEmpty && terminal.text.contains(first.path) && !terminal.text.contains("\n"))
         check("always files overrides prompts", share(r, t3, .files) == nil)
         check("always text overrides attachments", share(r, nil, .text)?.pathsOnly == true)
         check("video is an opt-in attachment", share(r, nil, video: true)?.attachments == portable.attachments + [video])
         let board = NSPasteboard.withUniqueName()
         defer { board.releaseGlobally() }
-        portable.copy(to: board, rich: true)
-        check("manual copy includes text and embedded pictures", board.string(forType: .string) == portable.text && board.string(forType: .html)?.contains("data:image/jpeg;base64,") == true)
-        portable.copy(to: board, rich: false)
-        let changed = board.changeCount
+        let inline = await local.prepare()
+        check("one paste contains the whole editable prompt and picture", inline?.write(to: board) == true &&
+              board.pasteboardItems?.count == 1 && board.string(forType: .string) == local.text &&
+              board.string(forType: .html)?.contains("<img ") == true && board.data(forType: .png).flatMap(NSImage.init(data:)) != nil)
+        let stale = board.changeCount
         board.clearContents()
         board.setString("other copy", forType: .string)
-        let stale = await portable.attach(to: board, after: changed, stillFocused: { true }) { _ in true }
-        check("another copy cancels the second paste", !stale && board.string(forType: .string) == "other copy")
-        let moved = await portable.attach(to: board, after: board.changeCount, stillFocused: { false }) { _ in true }
-        check("a change of focus cancels the second paste", !moved && board.string(forType: .string) == "other copy")
-        let interrupted = await portable.attach(to: board, after: board.changeCount, stillFocused: {
-            board.clearContents()
-            board.setString("new copy during focus check", forType: .string)
-            return true
-        }) { _ in true }
-        check("copying during focus verification wins", !interrupted && board.string(forType: .string) == "new copy during focus check")
-        portable.copy(to: board, rich: false)
-        check("the first paste is plain text", board.string(forType: .string) == portable.text && board.data(forType: .fileURL) == nil)
-        let attached = await portable.attach(to: board, after: board.changeCount, stillFocused: { true }) { count in
-            board.changeCount == count && board.pasteboardItems?.compactMap { $0.string(forType: .fileURL).flatMap(URL.init(string:)) } == portable.attachments
+        check("another copy cancels the entire paste", inline?.write(to: board, replacing: stale) == false && board.string(forType: .string) == "other copy")
+        let separate = await portable.prepare()
+        func files() -> [URL] {
+            board.pasteboardItems?.compactMap { $0.string(forType: .fileURL).flatMap(URL.init(string:)) } ?? []
         }
-        check("the second paste contains exactly the selected pictures", attached)
+        check("file paste includes the prompt and all selected images", separate?.write(to: board) == true &&
+              files().dropFirst().elementsEqual(portable.attachments) && files().first.flatMap { try? String(contentsOf: $0, encoding: .utf8) } == portable.text)
+        let withVideo = await share(r, t3, video: true)?.prepare()
+        check("video travels with the complete prompt and pictures", withVideo?.write(to: board) == true &&
+              files().dropFirst().elementsEqual(local.attachments + [video]))
+        let paths = await terminal.prepare()
+        check("one complete terminal paste", paths?.write(to: board) == true && board.string(forType: .string) == terminal.text && files().isEmpty)
 
         var variant = r
         let pictures = (0..<10).map { i in
@@ -108,11 +101,14 @@ enum PromptCheck {
         check("detailed mode keeps the original export", share(variant, t3) == nil)
         let full = await Output.package(t, motions: [motion], video: video, folder: root, stem: "large", maxSeparateImages: 0, promptStyle: .smart)
         check("full-size PDF keeps separate prompt images", full.frameURLs.first?.pathExtension == "pdf" && share(full, nil)?.attachments.first?.pathExtension == "jpg")
+        let multiple = await share(full, t3)?.prepare()
+        check("multiple full-size stills arrive together", (full.prompt?.images.count ?? 0) > 1 && multiple?.write(to: board) == true &&
+              (board.data(forType: .png) != nil || files().dropFirst().elementsEqual(full.prompt?.images ?? [])))
         try FileManager.default.removeItem(at: first)
         check("missing pictures never leave dangling prompt references", share(r, nil) == nil)
-        Output.copyToClipboard(r, asText: false, to: board)
-        let fallback = board.string(forType: .string) ?? ""
-        check("chat fallback includes speech without local paths", fallback.contains("$19.99") && !fallback.contains(root.path))
+        let unchanged = board.changeCount
+        let missing = await r.payload(for: t3, copyAs: .automatic, includeVideo: false)
+        check("missing pictures prevent any paste", missing == nil && separate?.write(to: board) == false && unchanged == board.changeCount)
         try (lines.joined(separator: "\n") + "\n").write(to: url, atomically: true, encoding: .utf8)
     }
 }

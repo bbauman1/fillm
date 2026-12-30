@@ -363,7 +363,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
             var outcome = AutoPaste.Outcome.copiedOnly, asText = false
             if let recording {
-                (outcome, asText) = await deliver(recording, into: target, mayPaste: mayPaste, waited: s.waited)
+                (outcome, asText) = await deliver(recording, into: target, mayPaste: mayPaste)
                 s.laps.lap("paste")
             }
             appLog.notice("recording done: \(s.laps.text, privacy: .public)")
@@ -526,54 +526,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func deliver(_ recording: Recording, into target: NSRunningApplication?, mayPaste: Bool = true,
-                         waited: Bool = false, always: Bool = false) async -> (AutoPaste.Outcome, Bool) {
+                         always: Bool = false) async -> (AutoPaste.Outcome, Bool) {
         let bundle = target?.bundleIdentifier
-        guard let share = recording.share(for: bundle) else {
-            let asText = recording.copy(for: bundle)
-            let outcome = mayPaste ? await AutoPaste.paste(into: target, onlyIfInFront: waited, always: always) : .copiedOnly
-            if asText, case .pasted = outcome, Settings.shared.pasteStyle == .automatic { restoreFiles(of: recording) }
-            return (outcome, asText)
-        }
-        let board = Output.pasteboard
+        let asText = Settings.shared.pasteStyle.usesText(for: bundle)
         let auto = mayPaste && (always || Settings.shared.autoPaste)
-        share.copy(to: board, rich: !auto || !Permissions.canPaste || target == nil)
-        guard auto else { return (.copiedOnly, share.pathsOnly) }
-        let count = board.changeCount
-        let field = Permissions.canPaste && !share.attachments.isEmpty ? target.flatMap(AutoPaste.focus) : nil
-        let outcome = await AutoPaste.paste(into: target, onlyIfInFront: true, always: always, changeCount: count, field: field)
-        guard case .pasted = outcome, let target else { return (outcome, share.pathsOnly) }
-        if share.pathsOnly {
-            if Settings.shared.pasteStyle == .automatic { restoreFiles(of: recording) }
-        } else if !share.attachments.isEmpty {
-            // Most chat composers take either files or text from a paste. Give the
-            // first event time to read its text, then attach to that same editor.
-            var destination = field
-            let attached = await share.attach(to: board, after: count, stillFocused: {
-                guard AutoPaste.isFrontmost(target) else { return false }
-                guard let field else { return true }
-                destination = AutoPaste.attachmentField(in: target, from: field, prompt: share.text)
-                return destination != nil
-            }) { files in
-                let result = await AutoPaste.paste(into: target, onlyIfInFront: true, always: always, changeCount: files, field: destination)
-                if case .pasted = result { return true }
-                return false
-            }
-            if !attached {
-                appLog.notice("recording attachment paste interrupted")
-                return (.promptOnly, false)
-            }
-            appLog.notice("recording attachment paste dispatched")
-        }
-        return (outcome, share.pathsOnly)
-    }
-
-    private func restoreFiles(of recording: Recording) {
-        let count = Output.pasteboard.changeCount
-        Task { @MainActor in
-            try? await Task.sleep(for: .seconds(2))
-            // Not if something else was copied since.
-            if Output.pasteboard.changeCount == count { Output.copyToClipboard(recording, asText: false) }
-        }
+        let field = auto && Permissions.canPaste ? target.flatMap(AutoPaste.focus) : nil
+        guard await recording.copy(for: bundle) else { return (.unavailable, asText) }
+        guard auto else { return (.copiedOnly, asText) }
+        let outcome = await AutoPaste.paste(into: target, onlyIfInFront: true, always: always,
+                                            changeCount: Output.pasteboard.changeCount, field: field)
+        return (outcome, asText)
     }
 
     private func showResult(_ recording: Recording, _ outcome: AutoPaste.Outcome, asText: Bool, problem: String? = nil, bundle: String?, in bar: FloatingBar) {
@@ -789,10 +751,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func clearInk() { session?.clearInk() }
 
     /// Remakes the files of an earlier recording, which takes a second or two.
-    private func withRecording(_ sender: NSMenuItem, _ body: @escaping @MainActor (Recording) -> Void) {
+    private func withRecording(_ sender: NSMenuItem, _ body: @escaping @MainActor (Recording) async -> Void) {
         guard let item = sender.representedObject as? RecordingLibrary.Item else { return }
         Task { @MainActor in
-            do { body(try await RecordingLibrary.open(item)) } catch { showError("Couldn't open that recording", error) }
+            do { await body(try await RecordingLibrary.open(item)) } catch { showError("Couldn't open that recording", error) }
         }
     }
 
@@ -813,12 +775,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         let app = AutoPaste.currentTarget()?.bundleIdentifier
         withRecording(sender) { r in
-            let asText = r.copy(for: app)
+            let asText = Settings.shared.pasteStyle.usesText(for: app)
+            let copied = await r.copy(for: app)
             // Shows that it's done, and offers the other ways to copy.
             // Not over the controls of a recording.
             guard self.session == nil, self.voiceNote == nil else { return }
             let bar = FloatingBar(screen: NSScreen.main ?? NSScreen.screens[0], onStop: {})
-            self.showResult(r, .copiedOnly, asText: asText, bundle: app, in: bar)
+            self.showResult(r, copied ? .copiedOnly : .unavailable, asText: asText, bundle: app, in: bar)
             bar.show()
         }
     }

@@ -15,6 +15,7 @@ enum WaitingCheck {
         Output.pasteboard = pb
         Settings.shared.silenceAudio = false
         Settings.shared.autoPaste = false
+        Settings.shared.promptStyle = .detailed
         Permissions.pretended = Permissions(microphone: .authorized, hasMicrophone: true, screen: true, accessibility: false)
         delegate.ask = { _ in .alertFirstButtonReturn }
         RecordingSession.pretend = { try await $0.pretend(to: $1, preset: .balanced, sound: $2) }
