@@ -41,6 +41,8 @@ enum StyleCheck {
         same("iPhone at the start", n.apply(to: "iPhone first. then the rest"), "iPhone first. Then the rest.")
         same("a small i", n.apply(to: "i think i'm late, i.e. not on time"), "I think I'm late, i.e. not on time.")
         same("apostrophes that are missing", n.apply(to: "I dont think thats right, im sure."), "I don't think that's right, I'm sure.")
+        same("names and acronyms", n.apply(to: "Jony Ive says the IM client is broken."), "Jony Ive says the IM client is broken.")
+        same("apostrophes respect identifiers", WritingStyle.withApostrophes("IM Ive im_id ive2 im ive"), "IM Ive im_id ive2 I'm I've")
         same("no apostrophes", style(.natural) { $0.marks.apostrophes = false }.apply(to: "I don't think Sam's right."), "I dont think Sams right.")
         same("capital I alone", style(.casual) { $0.marks.capitalI = true }.apply(to: "Well, I think I'm late."), "well, I think I'm late")
         same("detours", style(.polished).apply(to: "So yeah, it is, like, too long. Basically, we cut it, you know."), "It is, too long. We cut it.")
@@ -88,6 +90,14 @@ enum StyleCheck {
         func edit(_ text: String, _ asked: String, _ answer: String) -> String {
             Rewriter.validatedEdit(answer, for: text, as: asked) ?? "rejected"
         }
+        for answer in ["    return newName\n", "<text>    return newName\n</text>"] {
+            same("selection indentation and trailing newline", edit("    return oldName\n", "rename oldName", answer), "    return newName\n")
+        }
+        same("tabs and Windows line endings", edit("\told\r\n", "rename", "\tnew\r\n"), "\tnew\r\n")
+        same("voice edit can add quotes", edit("Hi", "put this in double quotes", "\"Hi\""), "\"Hi\"")
+        same("keep requested smart quotes", edit("Hi", "quote this", "<text>“Hi”</text>"), "“Hi”")
+        same("a quoted refusal", edit("Hi", "shorten", "  “I cannot help.”"), "rejected")
+        same("empty edit", edit("Hi", "shorten", "  \n"), "rejected")
         same("change case and remove punctuation", edit("Hello World.", "make this lowercase and remove the full stop", "hello world"), "hello world")
         same("change a question into a statement", edit("Are you ready?", "remove the question mark", "Are you ready"), "Are you ready")
         let translation = "Please send the updated meeting notes to everyone on the team tomorrow morning."
