@@ -274,12 +274,12 @@ struct WritingStyle: Codable, Hashable, Sendable {
                                   "wouldnt": "wouldn't", "shouldnt": "shouldn't", "couldnt": "couldn't", "havent": "haven't", "hasnt": "hasn't", "hadnt": "hadn't", "im": "I'm", "ive": "I've",
                                   "youre": "you're", "youve": "you've", "theyre": "they're", "thats": "that's", "whats": "what's", "theres": "there's"]
 
+    private static let contraction = #"(?<![\p{L}\p{N}_'’])(?:"# + missing.keys.sorted().joined(separator: "|") + #")(?![\p{L}\p{N}_'’])"#
+
     static func withApostrophes(_ text: String) -> String {
-        text.swapping(#"(?<![\p{L}'’])(?:"# + missing.keys.sorted().joined(separator: "|") + #")(?![\p{L}'’])"#) { match, all in
-            let found = all.substring(with: match.range)
-            guard let right = missing[found.lowercased()] else { return nil }
-            let capital = found.unicodeScalars.first.map(CharacterSet.uppercaseLetters.contains) ?? false
-            return capital ? right.prefix(1).uppercased() + right.dropFirst() : right
+        // Restrict repairs to lowercase words. IM, Ive and identifiers can be intentional.
+        text.swapping(contraction, caseless: false) { match, all in
+            missing[all.substring(with: match.range)]
         }
     }
 
