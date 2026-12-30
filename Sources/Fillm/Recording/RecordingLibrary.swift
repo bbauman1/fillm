@@ -69,9 +69,28 @@ enum RecordingLibrary {
         return text.count > 36 ? text.prefix(36).trimmingCharacters(in: .whitespaces) + "…" : text
     }
 
-    /// Makes the files to share again from the video and its events.
+    private static var last: (recording: Recording, style: PromptStyle, fullSize: Bool)?
+
+    static func remember(_ recording: Recording, style: PromptStyle, fullSize: Bool) {
+        last = recording.picturesReady ? (recording, style, fullSize) : nil
+    }
+
+    static func open(_ item: Item) async throws -> Recording {
+        let cached = last.flatMap {
+            $0.recording.folder.path == item.folder.path && $0.style == Settings.shared.promptStyle
+                && $0.fullSize == Settings.shared.fullSizePictures ? $0.recording : nil
+        }
+        return try await load(item, cached: cached)
+    }
+
     @concurrent
-    nonisolated static func open(_ item: Item) async throws -> Recording {
+    nonisolated private static func load(_ item: Item, cached: Recording?) async throws -> Recording {
+        if let cached {
+            var files = cached.frameURLs + [cached.videoURL]
+            if let prompt = cached.prompt { files += prompt.images + [cached.transcriptURL] }
+            if let pdf = cached.pdfURL { files.append(pdf) }
+            if RecordingPayload.available(files) { return cached }
+        }
         let (transcript, motions) = try EventLog.read(from: item.folder.appendingPathComponent("\(item.stem)-events.json")).restored()
         return await Output.make(transcript, motions: motions, video: item.video, folder: item.folder, stem: item.stem)
     }

@@ -25,6 +25,10 @@ enum PromptCheck {
                            speech: speech, events: events, cursorSamples: [], transcriptionNote: nil)
         let motion = Motion(before: 119, changes: [120, 120.5], settled: 121, bounds: bounds, click: 1)
         let r = await Output.make(t, motions: [motion], video: video, folder: root, stem: "sample")
+        // No event log exists to rebuild from, so this must reuse the prepared recording.
+        let item = RecordingLibrary.Item(folder: root, recordedAt: t.recordedAt, duration: t.duration, words: "")
+        let repeated = try await RecordingLibrary.open(item)
+        check("repeat paste reuses pictures and timeline", repeated.frameURLs == r.frameURLs && repeated.textWithPaths == r.textWithPaths)
         let timeline = try String(contentsOf: r.transcriptURL, encoding: .utf8)
         check("smart export writes the complete local timeline", r.prompt?.style == .smart && timeline.contains("$19.99") && timeline.contains("#"))
         let pane = SettingsPaneView(model: SettingsModel(), pane: .sharing)
@@ -76,6 +80,11 @@ enum PromptCheck {
         let paths = await terminal.prepare()
         check("one complete terminal paste", paths?.write(to: board) == true && board.string(forType: .string) == terminal.text && files().isEmpty)
 
+        var partial = r
+        partial.picturesReady = false
+        let unchangedAfterRender = board.changeCount
+        let copiedPartial = await partial.copy(for: t3, to: board)
+        check("failed picture generation cannot reuse previous files or paste text", !copiedPartial && board.changeCount == unchangedAfterRender)
         var variant = r
         let pictures = (0..<10).map { i in
             let id: LineID = i == 7 ? .mark(7) : .click(i)
@@ -103,6 +112,12 @@ enum PromptCheck {
         check("detailed mode keeps the original export", share(variant, t3) == nil)
         let full = await Output.package(t, motions: [motion], video: video, folder: root, stem: "large", maxSeparateImages: 0, promptStyle: .smart)
         check("full-size PDF keeps separate prompt images", full.frameURLs.first?.pathExtension == "pdf" && share(full, nil)?.attachments.first?.pathExtension == "jpg")
+        let pdf = root.appendingPathComponent("sheets.pdf")
+        let data = try Data(contentsOf: first)
+        let madePDF = Compact.writePDF([data, data], to: pdf)
+        let replaced = Compact.writePDF([data, Data()], to: pdf)
+        check("failed PDF replacement leaves the complete previous export", madePDF && !replaced &&
+              CGPDFDocument(pdf as CFURL)?.numberOfPages == 2)
         let multiple = await share(full, t3)?.prepare()
         check("multiple full-size stills arrive together", (full.prompt?.images.count ?? 0) > 1 && multiple?.write(to: board) == true &&
               (board.data(forType: .png) != nil || files().dropFirst().elementsEqual(full.prompt?.images ?? [])))

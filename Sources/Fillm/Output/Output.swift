@@ -12,6 +12,8 @@ struct Recording: Sendable {
     let pdfURL: URL?
     let duration: TimeInterval
     var prompt: RecordingPrompt?
+    /// A failed render or atomic replacement must not expose stale pictures from a previous export.
+    var picturesReady = true
     /// Builds the transcript. Pass the video's file name if the video goes along with it.
     let makeTranscript: @Sendable (_ videoName: String?, _ pictures: Pictures) -> String
 
@@ -76,15 +78,26 @@ enum Output {
     @concurrent
     static func make(_ transcript: Transcript, motions: [Motion], video: URL, folder: URL, stem: String) async -> Recording {
         let style = Settings.shared.promptStyle
-        let recording = Settings.shared.fullSizePictures
+        let fullSize = Settings.shared.fullSizePictures
+        var recording = fullSize
             ? await package(transcript, motions: motions, video: video, folder: folder, stem: stem, promptStyle: style)
             : await compact(transcript, motions: motions, video: video, folder: folder, stem: stem, promptStyle: style)
         if recording.prompt != nil {
             // Smart references must work even when no file export is requested.
-            try? recording.makeTranscript(video.lastPathComponent, .attached)
-                .write(to: recording.transcriptURL, atomically: true, encoding: .utf8)
+            do {
+                try recording.makeTranscript(video.lastPathComponent, .attached)
+                    .write(to: recording.transcriptURL, atomically: true, encoding: .utf8)
+            } catch { recording.picturesReady = false }
         }
+        await RecordingLibrary.remember(recording, style: style, fullSize: fullSize)
         return recording
+    }
+
+    /// A different app can still be reading the last export. Only replace it
+    /// after Core Graphics has closed the new PDF and all pages can be found.
+    static func publishPDF(_ temporary: URL, pages: Int, to destination: URL) -> Bool {
+        guard pages > 0, CGPDFDocument(temporary as CFURL)?.numberOfPages == pages else { return false }
+        return rename(temporary.path, destination.path) == 0
     }
 
     // MARK: Transcript
@@ -124,10 +137,11 @@ enum Output {
                         options: Compact.Options = Compact.Options(), promptStyle: PromptStyle = .detailed) async -> Recording {
         var transcript = transcript
         (transcript.events, transcript.motions) = Keyframes.collapseClicks(transcript.events, motions: Motion.joiningHovers(motions, speech: transcript.speech))
-        let pictures = await Compact.make(transcript, video: video, options: options)
+        var pictures = await Compact.make(transcript, video: video, options: options)
+        var ready = pictures.complete
         let images = pictures.images.enumerated().map { i, data -> URL in
             let url = folder.appendingPathComponent("\(stem)-\(String(format: "%02d", i + 1)).jpg")
-            try? data.write(to: url)
+            do { try data.write(to: url, options: .atomic) } catch { ready = false }
             return url
         }
         let names = images.map(\.lastPathComponent)
@@ -139,8 +153,10 @@ enum Output {
             return .init(frame: item.0, file: images[item.1], label: "#\(i + 1)")
         }
         let prompt = promptStyle == .detailed ? nil : RecordingPrompt(transcript, pictures: moments, style: promptStyle)
+        // The transcript needs references and sheet numbers, not the encoded pixels.
+        pictures.images = []
         return Recording(folder: folder, videoURL: video, transcriptURL: folder.appendingPathComponent("\(stem)-transcript.md"),
-                         frameURLs: images, pdfURL: hasPDF ? pdf : nil, duration: transcript.duration, prompt: prompt) { [transcript] videoName, place in
+                         frameURLs: images, pdfURL: hasPDF ? pdf : nil, duration: transcript.duration, prompt: prompt, picturesReady: ready) { [transcript, pictures] videoName, place in
             transcript.compactText(pictures, fileNames: place == .pdf ? names.indices.map { "\(pdf.lastPathComponent), page \($0 + 1)" } : names,
                                    folder: place == .inFolder ? folder : nil, videoName: videoName)
         }
@@ -157,6 +173,7 @@ enum Output {
                                           motions: transcript.motions, cursorSamples: transcript.cursorSamples,
                                           duration: transcript.duration, video: video, maxSeparateImages: maxSeparateImages)
         transcript.framesLimited = stills.limited
+        var ready = stills.complete
 
         var urls: [URL] = [], names: [String] = [], pageCount: Int?
         var style = Transcript.FrameStyle.images
@@ -176,7 +193,7 @@ enum Output {
             for (i, still) in stills.frames.enumerated() {
                 let time = stamp(still.frame.primary.lineTime).replacingOccurrences(of: ":", with: "m")
                 let url = folder.appendingPathComponent("\(stem)-f\(String(format: "%02d", i + 1))-\(time)s.jpg")
-                try? still.jpeg.write(to: url)
+                do { try still.jpeg.write(to: url, options: .atomic) } catch { ready = false }
                 urls.append(url)
                 names.append("frame: \(url.lastPathComponent)")
             }
@@ -198,7 +215,7 @@ enum Output {
             let made = RecordingPrompt(transcript, pictures: moments, style: promptStyle)
             if pageCount != nil {
                 for (i, moment) in moments.enumerated() where made.images.contains(moment.file) {
-                    try? stills.frames[i].jpeg.write(to: moment.file, options: .atomic)
+                    do { try stills.frames[i].jpeg.write(to: moment.file, options: .atomic) } catch { ready = false }
                 }
             }
             prompt = made
@@ -208,7 +225,7 @@ enum Output {
                          transcriptURL: folder.appendingPathComponent("\(stem)-transcript.md"),
                          frameURLs: urls,
                          pdfURL: nil,
-                         duration: transcript.duration, prompt: prompt) { [transcript, refs, style] videoName, place in
+                         duration: transcript.duration, prompt: prompt, picturesReady: ready) { [transcript, refs, style] videoName, place in
             (place == .inFolder ? "The files named below are in \(folder.path). Open them before you act.\n\n" : "")
                 + transcript.text(videoName: videoName, refs: refs, style: style)
         }
