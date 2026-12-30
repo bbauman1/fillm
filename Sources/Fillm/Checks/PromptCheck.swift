@@ -62,6 +62,8 @@ enum PromptCheck {
         board.clearContents()
         board.setString("other copy", forType: .string)
         check("another copy cancels the entire paste", inline?.write(to: board, replacing: stale) == false && board.string(forType: .string) == "other copy")
+        let interrupted = await r.copy(for: t3, to: board, replacing: stale)
+        check("a copy made during transcription wins", !interrupted && board.string(forType: .string) == "other copy")
         let separate = await portable.prepare()
         func files() -> [URL] {
             board.pasteboardItems?.compactMap { $0.string(forType: .fileURL).flatMap(URL.init(string:)) } ?? []

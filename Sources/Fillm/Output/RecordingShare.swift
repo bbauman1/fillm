@@ -157,8 +157,9 @@ extension Recording {
     }
 
     @MainActor
-    func copy(for bundle: String?, to board: NSPasteboard = Output.pasteboard) async -> Bool {
+    func copy(for bundle: String?, to board: NSPasteboard = Output.pasteboard, replacing original: Int? = nil) async -> Bool {
         let count = board.changeCount
+        guard original == nil || original == count else { return false }
         let payload = await payload(for: bundle, copyAs: Settings.shared.pasteStyle, includeVideo: Settings.shared.includeVideo)
         return payload?.write(to: board, replacing: count) == true
     }

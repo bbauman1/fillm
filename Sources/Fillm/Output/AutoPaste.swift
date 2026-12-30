@@ -10,6 +10,11 @@ enum AutoPaste {
         case unavailable
         case needsPermission
         case copiedOnly
+
+        var copied: Bool {
+            if case .unavailable = self { return false }
+            return true
+        }
     }
 
     /// The app to paste into, read at the moment recording stops.
@@ -50,7 +55,7 @@ enum AutoPaste {
             try? await Task.sleep(for: .milliseconds(50))
         }
         // Never paste into a different app than the one that was in front.
-        guard field == nil || field == focus(in: target),
+        guard !Task.isCancelled, field == nil || field == focus(in: target),
               changeCount == nil || Output.pasteboard.changeCount == changeCount,
               isFrontmost(target), NSEvent.modifierFlags.isDisjoint(with: [.command, .option, .shift, .control]),
               let down = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(key), keyDown: true),
