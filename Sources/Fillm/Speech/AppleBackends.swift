@@ -65,10 +65,19 @@ final class AnalyzerBackend: TranscriberBackend {
 
     var snapshot: [SpeechSegment] { state.withLock { $0.confirmed } }
     private let locale: Locale
+    private let draft: VoiceDraft?
     private let state = Mutex(State())
 
     /// It fails if macOS doesn't have the model for that language.
-    init(locale: Locale = SpeechLanguage.wanted) { self.locale = locale }
+    init(locale: Locale = SpeechLanguage.wanted, draft: VoiceDraft? = nil) {
+        self.locale = locale
+        self.draft = draft
+    }
+
+    func confirm(_ lines: [SpeechSegment]) async {
+        state.withLock { $0.confirmed += lines }
+        await draft?.receive(lines, confirmed: true)
+    }
 
     /// Apple has a newer model for some languages, and the one of Dictation for more.
     enum Module {
@@ -97,10 +106,10 @@ final class AnalyzerBackend: TranscriberBackend {
             }
         }
 
-        func segments(_ receive: ([SpeechSegment]) -> Void) async throws {
+        func segments(_ receive: ([SpeechSegment]) async -> Void) async throws {
             switch self {
-            case .transcriber(let t): for try await r in t.results where r.isFinal { receive(AnalyzerBackend.segments(r.text, r.range)) }
-            case .dictation(let t): for try await r in t.results where r.isFinal { receive(AnalyzerBackend.segments(r.text, r.range)) }
+            case .transcriber(let t): for try await r in t.results where r.isFinal { await receive(AnalyzerBackend.segments(r.text, r.range)) }
+            case .dictation(let t): for try await r in t.results where r.isFinal { await receive(AnalyzerBackend.segments(r.text, r.range)) }
             }
         }
     }
@@ -114,7 +123,7 @@ final class AnalyzerBackend: TranscriberBackend {
         let (stream, input) = AsyncStream<AnalyzerInput>.makeStream()
         let results = Task { [weak self] in
             do {
-                try await module.segments { lines in self?.state.withLock { $0.confirmed += lines } }
+                try await module.segments { lines in await self?.confirm(lines) }
             } catch {
                 NSLog("Fillm: transcriber results error: \(error)")
             }

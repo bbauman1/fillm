@@ -115,7 +115,7 @@ final class LiveTranscriber: Sendable {
 
     /// `missing` is what to say if macOS doesn't have it.
     private func apple(_ missing: String) async throws -> any TranscriberBackend {
-        let backend = AnalyzerBackend(locale: SpeechLanguage.wanted)
+        let backend = AnalyzerBackend(locale: SpeechLanguage.wanted, draft: draft)
         do { try await backend.prepare() } catch is AppleModelMissing { throw RecorderError.writer(missing) }
         return backend
     }

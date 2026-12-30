@@ -40,6 +40,10 @@ enum StyleCheck {
         same("names with their own capitals", style(.texting).apply(to: "The API on macOS and my iPhone uses GitHub."), "the API on macOS and my iPhone uses GitHub")
         same("iPhone at the start", n.apply(to: "iPhone first. then the rest"), "iPhone first. Then the rest.")
         same("a small i", n.apply(to: "i think i'm late, i.e. not on time"), "I think I'm late, i.e. not on time.")
+        same("pronouns beside identifiers", n.apply(to: "Update i_count in src/i.swift. then i can test it."), "Update i_count in src/i.swift. Then I can test it.")
+        same("identifiers at sentence boundaries", n.apply(to: "i_count stays. i.swift stays. i agree."), "i_count stays. i.swift stays. I agree.")
+        same("paths and extensions", WritingStyle.capitalI(#"i.ts _i i/one x\i i. i’ll"#), #"i.ts _i i/one x\i I. I’ll"#)
+        same("lowercase setting keeps filename case", WritingStyle.smallI("I use src/I.swift and I.md."), "i use src/I.swift and I.md.")
         same("apostrophes that are missing", n.apply(to: "I dont think thats right, im sure."), "I don't think that's right, I'm sure.")
         same("names and acronyms", n.apply(to: "Jony Ive says the IM client is broken."), "Jony Ive says the IM client is broken.")
         same("apostrophes respect identifiers", WritingStyle.withApostrophes("IM Ive im_id ive2 im ive"), "IM Ive im_id ive2 I'm I've")
@@ -172,6 +176,14 @@ enum StyleCheck {
         same("the destination gets its own style", await switched.finish("Try again", using: style(.texting)), "try again")
         let longDraft = VoiceDraft(style: n) { _, _ in nil }
         let block = String(repeating: "Please keep this sentence. ", count: 10).trimmingCharacters(in: .whitespaces)
+        let appleDraft = VoiceDraft(style: n) { text, _ in text.replacingOccurrences(of: "Please", with: "Kindly") }
+        let apple = AnalyzerBackend(draft: appleDraft)
+        let paragraph = VoiceNote.join([block, block, block])
+        await apple.confirm(phrase(paragraph))
+        await apple.confirm(phrase(paragraph))
+        let appleText = VoiceNote.join(apple.snapshot.map(\.text))
+        same("Apple speech streams a note beyond the final rewrite limit", await appleDraft.finish(appleText, using: n),
+             VoiceNote.join([paragraph, paragraph]).replacingOccurrences(of: "Please", with: "Kindly"))
         let slowBlock = VoiceDraft(style: n) { text, _ in
             if text.hasPrefix("Please") { try? await Task.sleep(for: .milliseconds(80)) }
             return text.replacingOccurrences(of: "Please", with: "Kindly")
