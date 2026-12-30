@@ -172,6 +172,19 @@ enum StyleCheck {
         same("the destination gets its own style", await switched.finish("Try again", using: style(.texting)), "try again")
         let longDraft = VoiceDraft(style: n) { _, _ in nil }
         let block = String(repeating: "Please keep this sentence. ", count: 10).trimmingCharacters(in: .whitespaces)
+        let slowBlock = VoiceDraft(style: n) { text, _ in
+            if text.hasPrefix("Please") { try? await Task.sleep(for: .milliseconds(80)) }
+            return text.replacingOccurrences(of: "Please", with: "Kindly")
+        }
+        await slowBlock.receive(phrase(block), confirmed: true)
+        await slowBlock.receive(phrase("Please finish."), confirmed: true)
+        same("wait for earlier paragraphs in order", await slowBlock.finish(block + " Please finish.", using: n),
+             block.replacingOccurrences(of: "Please", with: "Kindly") + " Kindly finish.")
+        let failedBlock = VoiceDraft(style: n) { text, _ in text.hasPrefix("Please") ? nil : "Rewritten ending." }
+        await failedBlock.receive(phrase(block), confirmed: true)
+        await failedBlock.receive(phrase("Last sentence."), confirmed: true)
+        same("one failed rewrite uses cleanup throughout", await failedBlock.finish(block + " Last sentence.", using: n),
+             block + " Last sentence.")
         await longDraft.receive(phrase(block), confirmed: true)
         await longDraft.receive(phrase("Last sentence."), confirmed: true)
         same("keep each word if rewriting fails", await longDraft.finish(block + " Last sentence.", using: n), block + " Last sentence.")
