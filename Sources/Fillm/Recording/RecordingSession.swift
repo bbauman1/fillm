@@ -30,8 +30,6 @@ final class RecordingSession {
     private(set) var spokenWords = ""
     /// Canceled while waiting for the speech model.
     private(set) var isCanceled = false
-    /// Whether it had to wait for the speech model.
-    var waited: Bool { transcriber.waited }
     /// Why there are no words, if it wasn't because nothing was said.
     private(set) var transcriptionProblem: String?
     var laps = Laps()

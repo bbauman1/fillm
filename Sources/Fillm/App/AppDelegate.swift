@@ -352,6 +352,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let target = AutoPaste.currentTarget()
         // The first time, you may be anywhere, so it only goes where you can type.
         let mayPaste = guide == nil || AutoPaste.isTyping(in: target)
+        let destination = RecordingDestination(target, enabled: mayPaste && Settings.shared.autoPaste)
         Task { @MainActor in
             let recording = await s.stop()
             if s.isCanceled {
@@ -363,14 +364,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
             var outcome = AutoPaste.Outcome.copiedOnly, asText = false
             if let recording {
-                (outcome, asText) = await deliver(recording, into: target, mayPaste: mayPaste)
+                (outcome, asText) = await destination.deliver(recording)
                 s.laps.lap("paste")
             }
             appLog.notice("recording done: \(s.laps.text, privacy: .public)")
             session = nil
             updateIcon()
             busy = false
-            guideIsDone(recording != nil, copied: true)
+            guideIsDone(recording != nil, copied: recording != nil && outcome.copied)
             guard let recording else {
                 s.bar.close()
                 showError("Nothing was recorded", stopError ?? RecorderError.writer("The video could not be saved. Check that your disk isn't full, then try again."))
@@ -378,7 +379,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
             showResult(recording, outcome, asText: asText, problem: s.transcriptionProblem, bundle: target?.bundleIdentifier, in: s.bar)
             if let stopError {
-                showError("The recording stopped early", RecorderError.writer("What you recorded until then was copied.\n\n\(stopError.localizedDescription)"))
+                showError("The recording stopped early", RecorderError.writer("\(outcome.copied ? "What you recorded until then was copied." : "Nothing was pasted.")\n\n\(stopError.localizedDescription)"))
             }
         }
     }
@@ -441,8 +442,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 return bar.show()
             }
             do {
+                let destination = RecordingDestination(target, enabled: true)
                 let recording = try await RecordingLibrary.open(item)
-                let (outcome, asText) = await deliver(recording, into: target, always: true)
+                let (outcome, asText) = await destination.deliver(recording, always: true)
                 if case .pasted = outcome, quiet { return }
                 let bar = FloatingBar(screen: NSScreen.main ?? NSScreen.screens[0], onStop: {})
                 showResult(recording, outcome, asText: asText, bundle: target?.bundleIdentifier, in: bar)
@@ -525,17 +527,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guideIsDone(false)
     }
 
-    private func deliver(_ recording: Recording, into target: NSRunningApplication?, mayPaste: Bool = true,
-                         always: Bool = false) async -> (AutoPaste.Outcome, Bool) {
-        let bundle = target?.bundleIdentifier
-        let asText = Settings.shared.pasteStyle.usesText(for: bundle)
-        let auto = mayPaste && (always || Settings.shared.autoPaste)
-        let field = auto && Permissions.canPaste ? target.flatMap(AutoPaste.focus) : nil
-        guard await recording.copy(for: bundle) else { return (.unavailable, asText) }
-        guard auto else { return (.copiedOnly, asText) }
-        let outcome = await AutoPaste.paste(into: target, onlyIfInFront: true, always: always,
-                                            changeCount: Output.pasteboard.changeCount, field: field)
-        return (outcome, asText)
+    // Capture the destination before transcription or rebuilding an older recording.
+    // A copy made while Fillm is working takes precedence over this delivery.
+    @MainActor
+    private struct RecordingDestination {
+        let target: NSRunningApplication?
+        let enabled: Bool
+        let count: Int
+        let field: AXUIElement?
+
+        init(_ target: NSRunningApplication?, enabled: Bool) {
+            self.target = target
+            self.enabled = enabled
+            count = Output.pasteboard.changeCount
+            field = enabled && Permissions.canPaste ? target.flatMap(AutoPaste.focus) : nil
+        }
+
+        func deliver(_ recording: Recording, always: Bool = false) async -> (AutoPaste.Outcome, Bool) {
+            let bundle = target?.bundleIdentifier
+            let asText = Settings.shared.pasteStyle.usesText(for: bundle)
+            guard await recording.copy(for: bundle, replacing: count) else { return (.unavailable, asText) }
+            guard enabled else { return (.copiedOnly, asText) }
+            let outcome = await AutoPaste.paste(into: target, onlyIfInFront: true, always: always,
+                                                changeCount: Output.pasteboard.changeCount, field: field)
+            return (outcome, asText)
+        }
     }
 
     private func showResult(_ recording: Recording, _ outcome: AutoPaste.Outcome, asText: Bool, problem: String? = nil, bundle: String?, in bar: FloatingBar) {
@@ -774,9 +790,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return bar.show()
         }
         let app = AutoPaste.currentTarget()?.bundleIdentifier
+        let count = Output.pasteboard.changeCount
         withRecording(sender) { r in
             let asText = Settings.shared.pasteStyle.usesText(for: app)
-            let copied = await r.copy(for: app)
+            let copied = await r.copy(for: app, replacing: count)
             // Shows that it's done, and offers the other ways to copy.
             // Not over the controls of a recording.
             guard self.session == nil, self.voiceNote == nil else { return }
